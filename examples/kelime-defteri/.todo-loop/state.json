@@ -15,5 +15,19 @@
   },
   "rounds": [],
   "criteria_log": [],
-  "planned_criteria": {}
+  "planned_criteria": {
+    "api-contract": "2:a94001fc",
+    "cli-contract": "2:79014751",
+    "core-correctness": "2:77799ea9",
+    "core-intent": "2:418c6fd6",
+    "plan-atomicity": "2:049eefb5",
+    "plan-coverage": "3:93132f9a",
+    "edge-cases": "2:b8e7f1f6",
+    "maintainability": "1:b09992cd",
+    "performance": "2:bd852b67",
+    "security": "1:fe607977",
+    "product-satisfaction": "1:2ce4501c",
+    "accessibility": "2:7c16e454",
+    "usability": "2:a48f44f3"
+  }
 }

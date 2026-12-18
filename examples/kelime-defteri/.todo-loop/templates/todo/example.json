@@ -1,0 +1,46 @@
+[
+  {
+    "id": "T-001",
+    "category": "functional",
+    "area": "cli/add",
+    "description": "`notes add <text>` stores a note and prints its id",
+    "steps": [
+      "Step 1: Run `notes add \"buy milk\"`",
+      "Step 2: Check that the output is `Added note 1`",
+      "Step 3: Run `notes list` and check that `1  buy milk` is shown"
+    ],
+    "passes": false,
+    "priority": 10,
+    "depends_on": [],
+    "tags": ["core"],
+    "origin": "spec",
+    "source": "spec.md#commands",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-002",
+    "category": "functional",
+    "area": "cli/add",
+    "description": "`notes add` with empty text exits with code 2 and a clear message",
+    "steps": [
+      "Step 1: Run `notes add \"\"`",
+      "Step 2: Check that the exit code is 2",
+      "Step 3: Check that stderr says `note text is empty`"
+    ],
+    "passes": false,
+    "priority": 11,
+    "depends_on": ["T-001"],
+    "tags": [],
+    "origin": "lens:edge-cases#Q1",
+    "source": ".todo-loop/judgements/T-001.1.md",
+    "rationale": "Judge found that empty input is stored as a blank note.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  }
+]
