@@ -102,7 +102,7 @@ in a git pre-commit hook.
 | `show <id>` | One item. |
 | `add --file F \| --json J` | Append items; ids, defaults and `passes: false` are set for you. |
 | `mark <id> [--passes B] [--evidence E]… [--block R \| --unblock] [--priority N]` | Change mutable fields. |
-| `supersede <old> <new>` | Replace an item. |
+| `supersede <old> <new>…` | Replace an item; several new ids for a split. |
 | `criteria [<target>] [--full]` | All criteria, or the ones for an item, `PLAN` or `ROUND`. |
 | `prompt <target>` | The judge brief. |
 | `record-judgement <target> [--file F] [--dry-run]` | Apply a verdict. |

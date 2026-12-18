@@ -66,6 +66,14 @@ def items_hash(items):
     return hashlib.sha1(json.dumps(items, sort_keys=True).encode()).hexdigest()[:12]
 
 
+def successors(item):
+    """Ids that replace an item: superseded_by may be one id or a list of ids."""
+    value = item.get("superseded_by")
+    if not value:
+        return []
+    return list(value) if isinstance(value, list) else [value]
+
+
 def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
@@ -493,9 +501,9 @@ class Project:
             if not isinstance(item, dict):
                 continue
             item_id = item.get("id")
-            target = item.get("superseded_by")
-            if target is not None and (target not in seen or target == item_id):
-                errors.append("%s: superseded_by %s is not another existing item" % (item_id, target))
+            for target in successors(item):
+                if target not in seen or target == item_id:
+                    errors.append("%s: superseded_by %s is not another existing item" % (item_id, target))
             for dep in item.get("depends_on") or []:
                 if dep not in seen or dep == item_id:
                     errors.append("%s: depends_on %s is not another existing item" % (item_id, dep))
@@ -632,13 +640,17 @@ class Project:
     def active(items):
         return [i for i in items if not i.get("superseded_by")]
 
-    def resolve_item(self, items, item_id):
-        """Follow superseded_by links to the item that replaces item_id."""
-        item, seen = self.find(items, item_id), set()
-        while item.get("superseded_by") and item["id"] not in seen:
-            seen.add(item["id"])
-            item = self.find(items, item["superseded_by"])
-        return item
+    def done(self, items, item_id, seen=None):
+        """An item is done when it passes, or when every item that supersedes it is done."""
+        seen = set() if seen is None else seen
+        if item_id in seen:
+            return False
+        seen.add(item_id)
+        item = self.find(items, item_id)
+        following = successors(item)
+        if not following:
+            return bool(item.get("passes"))
+        return all(self.done(items, nxt, seen) for nxt in following)
 
     def is_stale(self, item, items):
         judged = item.get("judged")
@@ -673,7 +685,7 @@ class Project:
             groups["failing"].append(item)
             if item.get("blocked"):
                 groups["blocked"].append(item)
-            elif all(self.resolve_item(items, d).get("passes") for d in item.get("depends_on") or []):
+            elif all(self.done(items, d) for d in item.get("depends_on") or []):
                 groups["ready"].append(item)
             else:
                 groups["waiting"].append(item)
@@ -887,8 +899,8 @@ def record_judgement(project, target, verdict, dry_run=False):
         errors.append("verdict is for %s, not %s" % (verdict.get("target"), target))
     if target not in SPECIAL_TARGETS:
         item = project.find(items, target)
-        if item.get("superseded_by"):
-            errors.append("%s is superseded by %s" % (target, item["superseded_by"]))
+        if successors(item):
+            errors.append("%s is superseded by %s" % (target, ", ".join(successors(item))))
         elif not item.get("passes"):
             errors.append("%s is not self-verified; run `mark %s --passes true --evidence ...` first"
                           % (target, target))
@@ -1361,8 +1373,8 @@ def _bool(text):
 def cmd_mark(project, args):
     items = project.load_items()
     item = project.find(items, args.id)
-    if item.get("superseded_by"):
-        raise TodoError("%s is superseded by %s" % (args.id, item["superseded_by"]))
+    if successors(item):
+        raise TodoError("%s is superseded by %s" % (args.id, ", ".join(successors(item))))
     if args.passes is True:
         if not (args.evidence or item.get("verified_by")):
             raise TodoError("give --evidence: a command, test or screenshot that shows it works")
@@ -1387,17 +1399,19 @@ def cmd_mark(project, args):
 
 def cmd_supersede(project, args):
     items = project.load_items()
-    old, new = project.find(items, args.old), project.find(items, args.new)
-    if old["id"] == new["id"]:
+    old = project.find(items, args.old)
+    new_ids = list(dict.fromkeys(args.new))
+    for new_id in new_ids:
+        project.find(items, new_id)
+    if old["id"] in new_ids:
         raise TodoError("an item cannot supersede itself")
-    if old.get("superseded_by"):
-        raise TodoError("%s is already superseded by %s" % (old["id"], old["superseded_by"]))
-    old["superseded_by"] = new["id"]
-    if project._cycle_errors([{"id": i["id"], "depends_on": [i["superseded_by"]] if i.get("superseded_by") else []}
-                              for i in items]):
+    if successors(old):
+        raise TodoError("%s is already superseded by %s" % (old["id"], ", ".join(successors(old))))
+    old["superseded_by"] = new_ids[0] if len(new_ids) == 1 else new_ids
+    if project._cycle_errors([{"id": i["id"], "depends_on": successors(i)} for i in items]):
         raise TodoError("supersede chain would form a cycle")
     project.save_items(items)
-    print("%s is superseded by %s" % (old["id"], new["id"]))
+    print("%s is superseded by %s" % (old["id"], ", ".join(new_ids)))
 
 
 def cmd_criteria(project, args):
@@ -1713,9 +1727,9 @@ def build_parser():
     p.add_argument("--priority", type=int)
     p.set_defaults(func=cmd_mark)
 
-    p = sub.add_parser("supersede", help="replace OLD with NEW (both must exist)")
+    p = sub.add_parser("supersede", help="replace OLD with one or more NEW items (all must exist)")
     p.add_argument("old")
-    p.add_argument("new")
+    p.add_argument("new", nargs="+")
     p.set_defaults(func=cmd_supersede)
 
     p = sub.add_parser("criteria", help="list criteria, or the ones that apply to a target")

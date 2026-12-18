@@ -442,6 +442,18 @@ class LoopTests(EngineTest):
         self.assertEqual([i["id"] for i in groups["ready"]], ["T-002"])
         self.run_cli("supersede", "T-003", "T-001", expect=1)
 
+    def test_split_supersede_waits_for_every_part(self):
+        self.add(item("big"), item("needs big", depends_on=["T-001"]), item("part 1"), item("part 2"))
+        self.run_cli("supersede", "T-001", "T-003", "T-004")
+        self.assertEqual(self.project.load_items()[0]["superseded_by"], ["T-003", "T-004"])
+        self.run_cli("mark", "T-003", "--passes", "true", "--evidence", "x")
+        groups = self.project.classify(self.project.load_items())
+        self.assertIn("T-002", [i["id"] for i in groups["waiting"]])
+        self.run_cli("mark", "T-004", "--passes", "true", "--evidence", "x")
+        groups = self.project.classify(self.project.load_items())
+        self.assertIn("T-002", [i["id"] for i in groups["ready"]])
+        self.run_cli("supersede", "T-001", "T-002", expect=1)  # already superseded
+
     def test_round_fail_without_items_escalates_and_max_rounds_limits(self):
         self.add(item("a"))
         self.pass_plan()

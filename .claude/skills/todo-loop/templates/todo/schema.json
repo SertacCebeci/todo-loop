@@ -71,9 +71,10 @@
         "description": "Why this item exists. Required in practice for lens items."
       },
       "superseded_by": {
-        "type": ["string", "null"],
+        "type": ["string", "array", "null"],
+        "items": {"type": "string", "pattern": "^T-[0-9]{3,}$"},
         "default": null,
-        "description": "Id of the item that replaces this one. Superseded items are inactive."
+        "description": "Id (or list of ids, for a split) of the items that replace this one. Superseded items are inactive; a dependency on them is met when all replacements pass."
       },
       "blocked": {
         "type": ["string", "null"],

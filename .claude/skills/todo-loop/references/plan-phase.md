@@ -46,7 +46,8 @@ gate. `failed_gates` lists the ones left. Read the report named in `report`.
 
 - Missing coverage: add items.
 - An item is not atomic or not verifiable: add the replacement items, then
-  `todo.py supersede <old> <new>` for each replaced item.
+  `todo.py supersede <old> <new> [<new2> ...]`. A split lists every part:
+  items that depended on the old one wait until all parts pass.
 - Never edit `description` or `steps` of an existing item. Never delete an item.
 
 Then commit (`todo-loop: revise plan`) and run `todo.py next` again: it asks
