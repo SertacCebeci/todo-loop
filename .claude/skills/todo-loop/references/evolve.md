@@ -1,0 +1,60 @@
+# Evolving criteria
+
+Criteria are part of the living spec. The user can add them at any time. The
+agent can add its own when the judge keeps finding the same kind of gap.
+
+## The user tells you what matters
+
+Triggers: "this is important to me", "always check…", "done means…", "the
+judge should ask…", "for the API part…".
+
+1. Decide the type:
+   - A condition the user calls required, or "done means…" → a **gate**.
+   - "Check…", "ask…", "I care about…" → a **should-question**.
+   - If you cannot tell, ask once. With no answer, use a should-question.
+2. Decide the scope: which areas, categories or phases. Ask if the user named
+   no part of the program and the rule clearly does not fit all parts.
+3. If a user criterion with the same scope exists, add the line to it and
+   bump it: `todo.py criterion-bump <id> --note "<what the user said>"`.
+   Otherwise create one:
+
+   ```bash
+   python3 $SKILL/scripts/todo.py criterion-new --id search-speed \
+     --title "Search feels instant" --origin user --areas search \
+     --gate "Results appear within 200 ms for 10 000 notes" \
+     --source "user, 2026-12-18: 'search must feel instant'"
+   ```
+
+4. Commit alone: `criteria(search-speed): add user criterion`.
+5. Add a line to "Criteria changes" in the progress file.
+6. Run `next`. Passing items in scope are now stale and get judged again.
+
+To change a default for this project, run `todo.py criterion-override <id>
+--origin user`, edit the copy, then `criterion-bump`. To turn a default off,
+add its id to `disable` in the config.
+
+## You add or change criteria yourself
+
+Do it only when one of these is true:
+
+- The judge reported the same kind of gap on two or more items.
+- The judge sent a `criteria_proposals` entry that fits the user's goals.
+- You found a part of the program that no criterion covers, and the spec or
+  the user shows what good looks like there.
+
+Rules:
+
+- `origin: agent`. With `evolve.agent_criteria: propose`, also set
+  `status: proposed` and ask the user before you activate it.
+- At most `evolve.max_new_criteria_per_round` new criteria between rounds.
+- Never weaken a criterion to make an item pass. Never lower a gate to a
+  question. Never edit `user` criteria unless the user asked.
+- Never delete a criterion file. Retire it:
+  `todo.py criterion-bump <id> --status retired --note "<why>"`.
+- Every edit bumps the version and adds a changelog line.
+- Commit each criteria change alone, then note it in the progress file.
+
+## Conflicts
+
+If two criteria ask for opposite things, the `user` one wins. If both are
+`user` criteria, ask the user and record the answer in one of the files.

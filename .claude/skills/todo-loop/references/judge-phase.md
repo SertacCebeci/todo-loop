@@ -1,0 +1,60 @@
+# Judge phase
+
+Goal: an independent check of satisfaction. The judge is a fresh subagent. It
+sees the code, the evidence and the criteria, not your reasoning. This keeps
+it from confirming your own conclusion.
+
+## When `next` says `judge`
+
+`next` gives `target` (`PLAN`, `ROUND`) or `targets` (item ids).
+
+For each target:
+
+1. Make the brief: `python3 $SKILL/scripts/todo.py prompt <target> > /tmp/brief.md`
+   (use the session scratchpad if there is one).
+2. Start a fresh subagent (Agent tool, general-purpose) with the brief as its
+   prompt. Add only facts it cannot discover: how to start the app, test
+   credentials, where screenshots go. Do not add your opinion of the work.
+   Several item targets can run in parallel.
+3. The judge writes its verdict to `.todo-loop/judgements/inbox/<target>.json`.
+4. Apply it: `python3 $SKILL/scripts/todo.py record-judgement <target>`.
+   The engine checks that every gate has an answer, computes the verdict,
+   updates the item, appends proposed items (up to `judge.max_new_items`),
+   and writes the report to `.todo-loop/judgements/<target>.<n>.md`.
+5. If the engine rejects the verdict (missing gate, unknown question), send
+   the error to the same judge and ask for a fixed file.
+6. Commit: `todo-loop: judge T-012 (gap, +2 items)`.
+
+## Verdicts
+
+| Verdict | Rule | Effect on an item |
+|---|---|---|
+| `fail` | a gate is `no` | `passes: false`; the item returns to work |
+| `gap` | all gates pass, a should-question is `no` | `passes: true`; proposed items join the queue |
+| `satisfied` | all gates pass, no should-question is `no` | `passes: true` |
+| `blocked` | the judge set `blocked` | `passes: false`, `blocked: <reason>` |
+
+For `PLAN`, `fail` leads to `revise-plan`. For `ROUND`, proposed items start
+a new cycle of work. A round that adds nothing and passes its gates ends the
+loop.
+
+## Disputes
+
+If you are sure the judge is wrong (it misread the spec, it tested the wrong
+build), do not overrule it. Write the reason in the progress file and run a
+second judge with the same brief plus the disputed point stated as a
+question. The second verdict is final.
+
+## Criteria proposals
+
+The verdict may hold `criteria_proposals`. The engine prints them and keeps
+them in the report. Handle them with evolve.md. A proposal is not a
+criterion until you write the file.
+
+## Rounds
+
+`ROUND` judges the whole product with the `round` criteria. Give the judge a
+clean start (fresh clone or a reset database) if the criteria ask for it. Each
+round with new items is followed by work on them and then another round. The
+loop ends when a round adds nothing (`done`), or at `loop.max_rounds`
+(`limit`). Report both to the user.
