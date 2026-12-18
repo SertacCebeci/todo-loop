@@ -220,6 +220,32 @@ class CriteriaTests(EngineTest):
         self.assertEqual(criterion["questions"][0]["severity"], "could")
         self.assertEqual(self.project.all_criteria()["core-intent"]["origin"], "default")
 
+    def test_plain_note_and_folder_scope(self):
+        folder = self.tmp / ".todo-loop/criteria/cli"
+        folder.mkdir()
+        (folder / "my notes.md").write_text("my cli rules!!\n\n- every command has --help (must)\n"
+                                            "- output is short\n  - nested detail is not a check\n"
+                                            "- (could) colors are nice\n")
+        criterion = self.project.all_criteria()["my-notes"]
+        self.assertTrue(criterion["plain"])
+        self.assertEqual([g["text"] for g in criterion["gates"]], ["every command has --help"])
+        self.assertEqual([(q["id"], q["severity"]) for q in criterion["questions"]],
+                         [("Q1", "should"), ("Q2", "could")])
+        self.assertEqual(criterion["scope"]["areas"], ["cli"])
+        self.add(item("a", area="cli/add"), item("b", area="api"))
+        self.assertIn("my-notes", {c["id"] for c in self.project.criteria_for("T-001")})
+        self.assertNotIn("my-notes", {c["id"] for c in self.project.criteria_for("T-002")})
+
+    def test_broken_file_is_skipped_with_warning(self):
+        self.write_criterion("broken.md", "---\norigin: robot\n---\n- x\n")
+        self.write_criterion("empty.md", "nothing to check here\n")
+        self.write_criterion("good.md", "- fine?\n")
+        self.assertIn("good", self.project.all_criteria())
+        out = self.run_cli("criteria")
+        self.assertIn("warning: skipped", out)
+        self.assertEqual(out.count("warning: skipped"), 2)
+        self.assertIn("2 problem(s)", self.run_cli("validate", expect=1))
+
     def test_edit_without_version_bump_still_makes_items_stale(self):
         path = self.write_criterion("tone.md", "## Questions\n- Friendly?\n")
         self.add(item("a"))
@@ -234,6 +260,7 @@ class CriteriaTests(EngineTest):
                                        "## Questions\n- [Q1] (must) wrong place\n")
         out = self.run_cli("validate", expect=1)
         self.assertIn("origin must be", out)
+        self.assertNotIn("bad", self.project.all_criteria())
         self.assertIn("belongs under Gates", out)
 
     def test_criterion_new_and_bump(self):

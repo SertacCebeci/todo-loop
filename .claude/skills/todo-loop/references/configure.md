@@ -13,9 +13,13 @@ If the user names a folder of criteria (theirs or their team's):
   want only theirs).
 - Later: add the folder to `criteria_dirs` in `.todo-loop/config.json`.
 
-Run `todo.py validate`. A criterion file needs only a `## Gates` or
-`## Questions` list (see criteria-format.md), so most notes the user already
-has work as they are.
+Run `todo.py validate`. Plain bullet notes work as they are: each bullet is a
+should-question, `(must)` makes it a gate. Files in a subfolder apply to that
+part of the program (`cli/`, `api/auth/`). See "Minimal files" in
+criteria-format.md. If a note names its part only in prose ("only for the CLI
+part!!"), ask the user whether to move it into a subfolder of their folder, or
+copy it into `.todo-loop/criteria/<part>/` (the project's own folder; leave
+the user's folder unchanged unless they agree).
 
 ## 2. Show the parts and their lenses
 
@@ -48,6 +52,11 @@ Then once for the whole product:
 Offer concrete suggestions taken from the spec so the user can pick instead of
 write. Turn vague words into checks: "fast" → "the list renders in under
 200 ms with 1 000 notes".
+
+Word each check for the level it is judged at. Work criteria judge one item:
+write "this command has `--help`", not "every command has `--help`", or early
+items fail for work that later items do. Product-wide checks go in a
+criterion with `phases: [round]`.
 
 ## 4. Write the criteria
 

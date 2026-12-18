@@ -40,11 +40,25 @@ Why this matters (one or two sentences).
 - v1 (2026-12-18): created by user.
 ```
 
-A file needs only the `## Gates` or `## Questions` list. Without frontmatter,
-the id comes from the file name, the title from the first `# ` heading, origin
-is `user` (`default` in the defaults folder), status `active`, version 1.
-Entries without `[G1]`/`[Q1]` ids are numbered in order. Write explicit ids
-when you expect to reorder lines: judgements refer to them.
+## Minimal files
+
+Frontmatter and headings are optional. These rules fill the gaps:
+
+- **Plain notes.** A file with no `## Gates` or `## Questions` heading is a
+  plain note. Every top-level bullet (`- ...`) is a should-question. A bullet
+  marked `(must)` (at the start or the end) is a gate, and one marked `(could)`
+  is a could-question. Other text and nested bullets are context for the judge.
+- **Scope from folders.** Without a `scope` in the frontmatter, a file in a
+  subfolder applies to that area: `my-criteria/cli/rules.md` applies to items
+  in `cli` and `cli/...`; `my-criteria/api/auth/x.md` to `api/auth`. A file at
+  the top of the folder applies to every item. (Not for the defaults folder.)
+- **Other defaults.** The id comes from the file name, the title from the
+  first `# ` heading. origin is `user` (`default` in the defaults folder),
+  status `active`, version 1, phases `[work]`.
+- **Ids.** Entries without `[G1]`/`[Q1]` are numbered in order. Write explicit
+  ids if you expect to reorder lines: judgements refer to them.
+- **Broken files** are skipped with a warning on every command. `todo.py
+  validate` lists all of them.
 
 ## Semantics
 

@@ -188,14 +188,28 @@ QUESTION_RE = re.compile(
     r"^\s*[-*]\s+(?:\[(?P<qid>[GQ]\d+)\]\s*)?(?:\((?P<sev>must|should|could)\)\s*)?(?P<text>\S.*?)\s*$"
 )
 SCOPE_KEYS = ("categories", "areas", "tags", "phases")
+TRAILING_SEV_RE = re.compile(r"\s*\((must|should|could)\)\s*$")
 
 
-def parse_criterion(path, text=None, default_origin="user"):
+def _entry(match):
+    """qid, severity and text of a list line; a severity may also come at the end of the line."""
+    qid, sev, text = match.group("qid"), match.group("sev"), match.group("text")
+    trailing = TRAILING_SEV_RE.search(text)
+    if trailing and text[:trailing.start()].strip():
+        sev = sev or trailing.group(1)
+        text = text[:trailing.start()].strip()
+    return qid, sev, text
+
+
+def parse_criterion(path, text=None, default_origin="user", folder_area=None):
     """Parse a criterion file. Only the Gates/Questions lists are required.
 
     Missing frontmatter keys get defaults: id from the file name, title from the
     first '# ' heading, origin from the folder (default or user), status active,
     version 1. Entries without [G1]/[Q1] ids are numbered in order.
+    A file without '## Gates' or '## Questions' is a plain note: every top-level
+    bullet is a should-question, or a gate if it is marked (must).
+    Without a frontmatter scope, a file in a subfolder applies to that area.
     """
     path = Path(path)
     text = path.read_text(encoding="utf-8") if text is None else text
@@ -216,6 +230,8 @@ def parse_criterion(path, text=None, default_origin="user"):
         errors.append("version must be an integer >= 1")
         version = 1
     scope = meta.get("scope") or {}
+    if "scope" not in meta and folder_area:
+        scope = {"areas": [folder_area]}
     if not isinstance(scope, dict):
         errors.append("scope must be a mapping")
         scope = {}
@@ -229,7 +245,17 @@ def parse_criterion(path, text=None, default_origin="user"):
             errors.append("unknown phase '%s'" % phase)
 
     gates, questions, section = [], [], None
-    for line in body.splitlines():
+    plain = not re.search(r"^##\s+(gates|questions)\s*$", body, re.M | re.I)
+    if plain:
+        for line in body.splitlines():
+            match = QUESTION_RE.match(line) if re.match(r"^[-*]\s", line) else None
+            if match:
+                qid, sev, qtext = _entry(match)
+                if sev == "must" or (qid or "").startswith("G"):
+                    gates.append({"id": qid, "severity": "must", "text": qtext})
+                else:
+                    questions.append({"id": qid, "severity": sev or "should", "text": qtext})
+    for line in ([] if plain else body.splitlines()):
         title_match = re.match(r"^##\s+(.+?)\s*$", line)
         if title_match:
             name = title_match.group(1).strip().lower()
@@ -238,7 +264,7 @@ def parse_criterion(path, text=None, default_origin="user"):
         match = QUESTION_RE.match(line)
         if not match or section is None:
             continue
-        qid, sev, qtext = match.group("qid"), match.group("sev"), match.group("text")
+        qid, sev, qtext = _entry(match)
         if section == "gates":
             if qid and not qid.startswith("G"):
                 errors.append("%s is under Gates; gate ids start with G" % qid)
@@ -266,7 +292,7 @@ def parse_criterion(path, text=None, default_origin="user"):
     if duplicates:
         errors.append("duplicate question ids: %s" % ", ".join(duplicates))
     if not ids:
-        errors.append("no entries under '## Gates' or '## Questions'")
+        errors.append("no checks found: write bullet lines, or lists under '## Gates' / '## Questions'")
     if errors:
         raise TodoError("%s: %s" % (path, "; ".join(errors)))
     scope = {k: list(scope.get(k) or []) for k in SCOPE_KEYS}
@@ -279,6 +305,7 @@ def parse_criterion(path, text=None, default_origin="user"):
         "status": status,
         "version": version,
         "explicit_version": "version" in meta,
+        "plain": plain,
         "revision": "%d:%s" % (version, digest),
         "source": meta.get("source") or "",
         "path": str(path),
@@ -391,6 +418,7 @@ class Project:
         self.config = deep_merge(DEFAULT_CONFIG, read_json(self.state_dir / "config.json", {}))
         self._criteria = None
         self._schema = None
+        self.criteria_errors = []
 
     # paths ---------------------------------------------------------------
     def resolve(self, raw):
@@ -543,15 +571,23 @@ class Project:
     def all_criteria(self):
         """Every criterion file, later layers override earlier ones by id."""
         if self._criteria is None:
-            merged = {}
+            merged, self.criteria_errors = {}, []
             defaults = self.resolve(self.config["defaults_dir"])
             for directory in self.criteria_dirs():
                 layer = {}
-                default_origin = "default" if directory == defaults else "user"
+                is_default = directory == defaults
                 for path in criterion_files(directory):
-                    criterion = parse_criterion(path, default_origin=default_origin)
+                    folder = path.parent.relative_to(directory).as_posix()
+                    try:
+                        criterion = parse_criterion(path, default_origin="default" if is_default else "user",
+                                                    folder_area=None if is_default or folder == "." else folder)
+                    except TodoError as exc:
+                        self.criteria_errors.append("skipped %s" % exc)
+                        continue
                     if criterion["id"] in layer:
-                        raise TodoError("criterion id %s is defined twice in %s" % (criterion["id"], directory))
+                        self.criteria_errors.append("skipped %s: id %s is already used by %s" % (
+                            path, criterion["id"], layer[criterion["id"]]["path"]))
+                        continue
                     layer[criterion["id"]] = criterion
                 merged.update(layer)
             self._criteria = merged
@@ -1152,21 +1188,18 @@ def cmd_init(project, args):
     if not created:
         print("nothing to do: already initialized")
     project._criteria = None
-    try:
-        criteria = project.all_criteria()
-        print("criteria: %d loaded from %s" % (len(criteria), ", ".join(project.rel(d) for d in project.criteria_dirs())))
-    except TodoError as exc:
-        print("warning: fix this criterion before you start: %s" % exc)
+    criteria = project.all_criteria()
+    print("criteria: %d loaded from %s" % (len(criteria), ", ".join(project.rel(d) for d in project.criteria_dirs())))
+    for error in project.criteria_errors:
+        print("warning: %s" % error)
+    project.criteria_errors = []
     print("next: %s" % project.next_action()["action"])
 
 
 def cmd_validate(project, args):
     errors = project.validate_items(project.load_items())
-    try:
-        criteria = project.all_criteria()
-    except TodoError as exc:
-        errors.append(str(exc))
-        criteria = {}
+    criteria = project.all_criteria()
+    errors += project.criteria_errors
     for cid in project.config.get("disable") or []:
         if cid not in criteria:
             errors.append("config.disable names unknown criterion %s" % cid)
@@ -1697,11 +1730,17 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    project = None
     try:
-        args.func(Project(args.root), args)
+        project = Project(args.root)
+        args.func(project, args)
     except TodoError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return exc.code
+    finally:
+        if project is not None and args.command != "validate":
+            for error in project.criteria_errors:
+                print("warning: %s (run validate)" % error, file=sys.stderr)
     return 0
 
 
