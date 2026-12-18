@@ -57,7 +57,12 @@ def build_parser():
         prog=PROG,
         description="Türkçe kelime defteri: öğrendiğin kelimeleri kaydet, "
                     "listele, kendini sına ve HTML olarak paylaş.",
-        epilog=f"Bir komutun ayrıntıları için: {PROG} <komut> --help",
+        epilog=(
+            "Defter dosyası: varsayılan olarak ~/.kelime-defteri.json.\n"
+            "Başka bir dosya kullanmak için KELIME_DOSYA ortam değişkenine "
+            "onun yolunu ver.\n\n"
+            f"Bir komutun ayrıntıları için: {PROG} <komut> --help"
+        ),
     )
     sub = parser.add_subparsers(dest="komut", title="komutlar", metavar="<komut>")
     for name, summary in COMMANDS:

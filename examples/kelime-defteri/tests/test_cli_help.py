@@ -27,6 +27,11 @@ class TopLevelHelpTests(KelimeTestCase):
                         "show this help message"):
             self.assertNotIn(english, out)
 
+    def test_help_names_the_notebook_file_and_kelime_dosya(self):
+        out = self.run_kelime("--help", entry="script").stdout
+        self.assertIn("Defter dosyası: varsayılan olarak ~/.kelime-defteri.json.", out)
+        self.assertIn("KELIME_DOSYA ortam değişkenine", out)
+
     def test_no_command_prints_help_to_stderr_and_exits_2(self):
         result = self.run_kelime(entry="script")
         self.assertEqual(result.returncode, 2)
