@@ -14,11 +14,17 @@ spec ──plan──▶ todo.json ──work──▶ item done ──judge (cr
 - **Append-only living spec**: items are never deleted or rewritten. Revisions
   add a new item and supersede the old one.
 - **Criteria (lenses)**: Markdown files with must-pass **gates** and
-  should/could **questions**, scoped by category, area (part of the program),
-  tag and phase. The project's `.todo-loop/criteria/` overrides the skill's
-  `defaults/criteria/`.
+  should/could **questions**, scoped by area (the part of the program, such as
+  `ui/editor` or `api/auth`), category, tag and phase. Three layers, later wins:
+  the skill's `defaults/criteria/` < shared folders you point to (`criteria_dirs`)
+  < the project's `.todo-loop/criteria/`. A plain list under `## Gates` is enough
+  for a file.
+- **Configure**: the agent can interview you part by part ("what does done
+  mean for the editor?") and write the criteria (`references/configure.md`).
 - **Evolving**: you can add criteria at any time ("done means…", "the judge
-  should ask…"). The agent adds its own when the judge keeps finding the same gap.
+  should ask…"). The plan then gets items for the new criterion, and items that
+  passed under the old criteria are judged again. The agent adds its own
+  criteria when the judge keeps finding the same gap (`todo.py gaps`).
 - **Independent judge**: a fresh subagent gets a generated brief and writes a
   JSON verdict. The engine checks it, updates the item and appends new items.
 
@@ -40,6 +46,18 @@ In a project with a spec:
 
 The agent runs `todo.py init`, plans, and then loops on `todo.py next`.
 
+Use your own criteria folder:
+
+```
+> /todo-loop build app_spec.txt, use the criteria in ~/team/criteria
+```
+
+Agree on criteria first:
+
+```
+> /todo-loop configure
+```
+
 Add a criterion any time:
 
 ```
@@ -60,7 +78,7 @@ python3 -m unittest discover -s tests -v
 ```
 .claude/skills/todo-loop/
   SKILL.md
-  references/        config, criteria-format, plan-phase, work-phase, judge-phase, evolve
+  references/        config, configure, criteria-format, plan-phase, work-phase, judge-phase, evolve
   templates/         todo/{schema,example}.json, config.json, criterion.md, progress.md
   defaults/criteria/ core, plan, quality, ux, area, round
   scripts/todo.py
