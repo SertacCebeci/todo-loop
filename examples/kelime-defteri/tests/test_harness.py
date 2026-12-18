@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tests.helpers import KelimeTestCase
 
-import kelime
+import kelimedefteri
 
 
 class HarnessTests(KelimeTestCase):
@@ -20,7 +20,7 @@ class HarnessTests(KelimeTestCase):
 
     def test_package_imports_from_project_root(self):
         root = Path(__file__).resolve().parent.parent
-        self.assertEqual(Path(kelime.__file__).resolve().parent, root / "kelime")
+        self.assertEqual(Path(kelimedefteri.__file__).resolve().parent, root / "kelimedefteri")
 
     def test_subprocess_sees_isolated_environment(self):
         code = "import os; print(os.environ['KELIME_DOSYA']); print(os.path.expanduser('~'))"
