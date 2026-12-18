@@ -34,9 +34,16 @@ For each target:
 | Verdict | Rule | Effect on an item |
 |---|---|---|
 | `fail` | a gate is `no` | `passes: false`; the item returns to work |
-| `gap` | all gates pass, a should-question is `no` | `passes: true`; proposed items join the queue |
-| `satisfied` | all gates pass, no should-question is `no` | `passes: true` |
+| `gap` | all gates pass, a should-question is `no` and no open item works on it | `passes: true`; proposed items join the queue |
+| `satisfied` | all gates pass, every should-question is `yes`, `n/a`, or covered | `passes: true` |
 | `blocked` | the judge set `blocked` | `passes: false`, `blocked: <reason>` |
+
+A `no` is **covered** when its evidence names an open item other than the
+target (for example "usage errors are English; T-004 covers it"). A covered
+`no` does not make a `gap`: the work is already queued. The report lists it as
+`gap (covered by T-004)`, and `gaps` still counts it. An item that already
+passes does not cover anything: a `no` that names it is a gap. Coverage applies
+to items only, not to `PLAN` or `ROUND`.
 
 For `PLAN`, `fail` leads to `revise-plan`. For `ROUND`, proposed items start
 a new cycle of work. A round that adds nothing and passes its gates ends the

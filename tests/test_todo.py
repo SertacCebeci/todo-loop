@@ -541,15 +541,36 @@ class LoopTests(EngineTest):
         self.assertEqual(items[2]["priority"], 11)
         self.assertEqual(items[3]["priority"], 51)
 
-    def test_gap_covered_by_open_item_does_not_warn(self):
-        self.add(item("a"), item("edge work"))
-        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
-        verdict = set_answer(all_yes(self.project, "T-001"), "edge-cases", "Q1", "no")
+    def covered_verdict(self, target, evidence):
+        verdict = set_answer(all_yes(self.project, target), "edge-cases", "Q1", "no")
         for entry in verdict["criteria"]:
             for a in entry["answers"]:
                 if a["answer"] == "no":
-                    a["evidence"] = "empty input crashes; T-002 covers it"
-        self.assertEqual(self.judge("T-001", verdict)["warnings"], [])
+                    a["evidence"] = evidence
+        return verdict
+
+    def test_gap_covered_by_open_item_is_satisfied(self):
+        self.add(item("a"), item("edge work"))
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        result = self.judge("T-001", self.covered_verdict("T-001", "empty input crashes; T-002 covers it"))
+        self.assertEqual(result["verdict"], "satisfied")
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual(result["covered"], {"edge-cases#Q1": ["T-002"]})
+        report = (self.project.root / result["report"]).read_text(encoding="utf-8")
+        self.assertIn("gap (covered by T-002) edge-cases#Q1", report)
+        self.assertEqual(todo.recurring_gaps(self.project, 1)[0]["covered_by"],
+                         [{"id": "T-002", "done": False}])
+
+    def test_gap_naming_a_done_item_or_the_target_is_still_a_gap(self):
+        self.add(item("a"), item("b"))
+        self.run_cli("mark", "T-002", "--passes", "true", "--evidence", "x")
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        for evidence in ("T-002 should have fixed this", "T-001 misses empty input"):
+            with self.subTest(evidence=evidence):
+                result = self.judge("T-001", self.covered_verdict("T-001", evidence))
+                self.assertEqual(result["verdict"], "gap")
+                self.assertNotIn("covered", result)
+                self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
 
     def test_record_from_inbox_and_cleanup(self):
         self.add(item("a"))

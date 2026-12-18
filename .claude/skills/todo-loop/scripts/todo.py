@@ -832,7 +832,17 @@ def check_verdict(verdict, criteria):
     return answers, errors, warnings
 
 
-def compute_verdict(verdict, criteria, answers):
+def covering_items(project, items, target, answer):
+    """Open items, other than the target, that the evidence of a `no` answer names."""
+    if target in SPECIAL_TARGETS:
+        return []
+    known = {i.get("id") for i in items}
+    named = set(re.findall(r"T-\d{3,}", answer.get("evidence") or "")) & known
+    return sorted(i for i in named if i != target and not project.done(items, i))
+
+
+def compute_verdict(verdict, criteria, answers, covered=()):
+    """covered holds "criterion#question" keys whose `no` an open item already works on."""
     if verdict.get("blocked"):
         return "blocked"
     failed_gate = any(
@@ -843,12 +853,15 @@ def compute_verdict(verdict, criteria, answers):
         return "fail"
     open_should = any(
         answers.get(c["id"], {}).get(q["id"], {}).get("answer") == "no"
+        and "%s#%s" % (c["id"], q["id"]) not in covered
         for c in criteria for q in c["questions"] if q["severity"] == "should"
     )
     return "gap" if open_should else "satisfied"
 
 
-def render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings):
+def render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings,
+                     covered=None):
+    covered = covered or {}
     lines = ["# Judgement: %s" % target, "",
              "- Verdict: **%s**" % verdict_name,
              "- At: %s" % now_iso()]
@@ -862,6 +875,9 @@ def render_judgement(target, verdict_name, verdict, criteria, answers, added, ov
             answer = answers.get(criterion["id"], {}).get(q["id"], {})
             if answer.get("answer") == "no" and q["severity"] != "could":
                 kind = "FAILED GATE" if q["severity"] == "must" else "gap"
+                key = "%s#%s" % (criterion["id"], q["id"])
+                if q["severity"] == "should" and covered.get(key):
+                    kind = "gap (covered by %s)" % ", ".join(covered[key])
                 findings.append("- %s %s#%s — %s\n  - evidence: %s" % (
                     kind, criterion["id"], q["id"], q["text"], answer.get("evidence", "")))
     if findings:
@@ -906,12 +922,15 @@ def record_judgement(project, target, verdict, dry_run=False):
                           % (target, target))
     if errors:
         raise TodoError("invalid verdict for %s:\n  %s" % (target, "\n  ".join(errors)))
-    verdict_name = compute_verdict(verdict, criteria, answers)
     known_ids = {i.get("id") for i in items}
-    covered = any(
-        set(re.findall(r"T-\d{3,}", a.get("evidence") or "")) & known_ids
-        for bucket in answers.values() for a in bucket.values() if a.get("answer") == "no")
-    if verdict_name == "gap" and not verdict.get("proposed_items") and not covered:
+    covered = {}
+    for cid, bucket in answers.items():
+        for qid, answer in bucket.items():
+            ids = covering_items(project, items, target, answer) if answer.get("answer") == "no" else []
+            if ids:
+                covered["%s#%s" % (cid, qid)] = ids
+    verdict_name = compute_verdict(verdict, criteria, answers, covered)
+    if verdict_name == "gap" and not verdict.get("proposed_items"):
         warnings.append("verdict is 'gap' but no items were proposed; the gaps are only recorded in the report")
 
     proposals = list(verdict.get("proposed_items") or [])
@@ -982,12 +1001,15 @@ def record_judgement(project, target, verdict, dry_run=False):
         "added": [i["id"] for i in added], "overflow": len(overflow),
         "criteria_proposals": verdict.get("criteria_proposals") or [], "warnings": warnings,
     }
+    if covered:
+        result["covered"] = covered
     if dry_run:
         return result
     project.save_items(items)
     project.save_state(state)
     report_path.write_text(
-        render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings),
+        render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings,
+                         covered),
         encoding="utf-8")
     entry = {"target": target, "verdict": verdict_name, "at": record["at"], "file": record["file"],
              "added": result["added"],
@@ -1123,7 +1145,7 @@ def judge_prompt(project, target):
               " Set priority (see `list`) only to run it earlier.",
               "- Do not propose work that an existing item already covers. Read the todo file first.",
               "- If an open item already covers a gap, still answer `no`, name that item id in the evidence,"
-              " and do not propose a duplicate.",
+              " and do not propose a duplicate. The engine then counts the `no` as covered, not as a new gap.",
               "- A failed gate is fixed in the target itself. Propose items for gaps, not for failed gates%s." %
               ("" if target not in SPECIAL_TARGETS else ", unless the gap is missing work"),
               "- Propose at most %d items. Put the most valuable first." % cap if target not in SPECIAL_TARGETS
