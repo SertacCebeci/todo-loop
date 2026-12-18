@@ -5,7 +5,7 @@ scope:
   phases: [plan]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -24,7 +24,13 @@ verify in one session, and clear enough that a fresh agent can do it.
 - [Q2] (should) Do fundamental items (setup, data model, core flow) have a lower priority number than polish items?
 - [Q3] (should) Are `depends_on` links present where an item cannot be verified before another item?
 - [Q4] (could) Does each item have an `area` that matches the program structure?
+- [Q5] (should) Do each item's steps use only commands and code that the item itself or its `depends_on` items build?
 
 ## Evidence
 
 - Run `todo.py status` and read `todo.json`. Sample at least 15 items across areas.
+
+## Changelog
+
+- v1: created.
+- v2: Q5 (steps use only what the item or its dependencies build), from a plan judge on examples/kelime-defteri.
