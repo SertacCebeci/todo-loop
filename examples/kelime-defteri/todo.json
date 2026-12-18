@@ -210,7 +210,8 @@
     "passes": false,
     "priority": 70,
     "depends_on": [
-      "T-006"
+      "T-038",
+      "T-002"
     ],
     "tags": [],
     "origin": "spec",
@@ -359,7 +360,8 @@
     "passes": false,
     "priority": 130,
     "depends_on": [
-      "T-006"
+      "T-038",
+      "T-002"
     ],
     "tags": [],
     "origin": "spec",
@@ -407,7 +409,8 @@
     "passes": false,
     "priority": 150,
     "depends_on": [
-      "T-006"
+      "T-038",
+      "T-002"
     ],
     "tags": [],
     "origin": "spec",
@@ -557,7 +560,8 @@
     "passes": false,
     "priority": 195,
     "depends_on": [
-      "T-006"
+      "T-038",
+      "T-002"
     ],
     "tags": [],
     "origin": "spec",
@@ -710,9 +714,12 @@
       "Step 5: check that no requirements.txt or setup step is needed to run"
     ],
     "passes": false,
-    "priority": 21,
+    "priority": 235,
     "depends_on": [
-      "T-002"
+      "T-002",
+      "T-024",
+      "T-039",
+      "T-020"
     ],
     "tags": [],
     "origin": "lens:plan-coverage#G2",
