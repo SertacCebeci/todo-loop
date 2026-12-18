@@ -758,6 +758,16 @@ def render_judgement(target, verdict_name, verdict, criteria, answers, added, ov
         lines.append("- Blocked: %s" % verdict["blocked"])
     if verdict.get("summary"):
         lines += ["", verdict["summary"]]
+    findings = []
+    for criterion in criteria:
+        for q in criterion["gates"] + criterion["questions"]:
+            answer = answers.get(criterion["id"], {}).get(q["id"], {})
+            if answer.get("answer") == "no" and q["severity"] != "could":
+                kind = "FAILED GATE" if q["severity"] == "must" else "gap"
+                findings.append("- %s %s#%s — %s\n  - evidence: %s" % (
+                    kind, criterion["id"], q["id"], q["text"], answer.get("evidence", "")))
+    if findings:
+        lines += ["", "## Findings", ""] + findings
     for criterion in criteria:
         lines += ["", "## %s@%s — %s" % (criterion["id"], criterion["version"], criterion["title"]), ""]
         bucket = answers.get(criterion["id"], {})
@@ -858,69 +868,98 @@ def record_judgement(project, target, verdict, dry_run=False):
     report_path.write_text(
         render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings),
         encoding="utf-8")
+    entry = {"target": target, "verdict": verdict_name, "at": record["at"], "file": record["file"],
+             "added": result["added"],
+             "no": sorted("%s#%s" % (cid, qid) for cid, bucket in answers.items()
+                          for qid, a in bucket.items() if a.get("answer") == "no")}
+    if target not in SPECIAL_TARGETS:
+        item = project.find(items, target)
+        entry.update(area=item.get("area", ""), category=item.get("category", ""))
+    with open(project.judgements_dir / "index.jsonl", "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return result
+
+
+def _demote(body, levels=2):
+    return re.sub(r"^(#+)", lambda m: "#" * min(6, len(m.group(1)) + levels), body, flags=re.M)
+
+
+def verdict_skeleton(target, criteria):
+    """A compact JSON skeleton: one line per answer."""
+    lines = ["{", '  "target": "%s",' % target,
+             '  "summary": "what you checked and what you found, in one paragraph",',
+             '  "blocked": null,', '  "criteria": [']
+    for ci, criterion in enumerate(criteria):
+        lines.append('    {"id": "%s", "answers": [' % criterion["id"])
+        questions = criterion["gates"] + criterion["questions"]
+        for qi, q in enumerate(questions):
+            comma = "," if qi < len(questions) - 1 else ""
+            lines.append('      {"q": "%s", "answer": "yes|no|n/a", "evidence": "..."}%s' % (q["id"], comma))
+        lines.append("    ]}%s" % ("," if ci < len(criteria) - 1 else ""))
+    lines += ["  ],",
+              '  "proposed_items": [',
+              '    {"category": "...", "area": "...", "description": "one observable behavior",',
+              '     "steps": ["Step 1: ...", "Step 2: check ..."],',
+              '     "origin": "lens:<criterion-id>#<question-id>", "rationale": "the evidence of the gap"}',
+              "  ],",
+              '  "criteria_proposals": [',
+              '    {"criterion": "<existing or new id>", "change": "add-question|add-gate|new-criterion",',
+              '     "text": "...", "scope": {"areas": []}, "rationale": "why it matters here"}',
+              "  ]", "}"]
+    return "\n".join(lines)
 
 
 def judge_prompt(project, target):
     items = project.load_items()
     criteria = project.criteria_for(target, items)
     inbox = project.rel(project.judgements_dir / "inbox" / ("%s.json" % target))
-    skeleton = {
-        "target": target,
-        "summary": "one paragraph: what you checked and what you found",
-        "blocked": None,
-        "criteria": [
-            {"id": c["id"], "answers": [
-                {"q": q["id"], "answer": "yes|no|n/a", "evidence": "command, output, file:line or screenshot path"}
-                for q in c["gates"] + c["questions"]]}
-            for c in criteria
-        ],
-        "proposed_items": [{
-            "category": "functional", "area": "", "description": "one observable behavior",
-            "steps": ["Step 1: ...", "Step 2: check ..."],
-            "origin": "lens:<criterion-id>#<question-id>", "rationale": "the evidence that shows the gap",
-        }],
-        "criteria_proposals": [{
-            "criterion": "<existing id or new id>", "change": "add-question|add-gate|new-criterion",
-            "text": "the question", "scope": {"areas": []}, "rationale": "why this matters here",
-        }],
-    }
+    engine = 'python3 "%s" --root "%s"' % (Path(__file__).resolve(), project.root)
+    spec = project.config["spec"]
+    progress = project.config["progress_file"]
     lines = ["You are the todo-loop judge. You are independent of the agent that did the work.",
              "Do not trust claims. Check everything yourself: read the code, run the commands, look at the screen.",
-             "Do not change project files. Write only the verdict file.", ""]
+             "Do not change project files. The only file you write is the verdict file.", "",
+             "Project root: `%s`. Spec: `%s`. Session notes and user requests: `%s`." % (project.root, spec, progress),
+             "Engine (read-only use): `%s status`, `%s list`, `%s show <id>`." % (engine, engine, engine), ""]
     if target == "PLAN":
-        spec = project.config["spec"]
-        lines += ["## Target: the plan",
-                  "Judge the plan in `%s` against the spec in `%s`." % (project.rel(project.todo_path), spec),
-                  "Run `python3 %s status --root %s` for an overview." % (Path(__file__).resolve(), project.root), ""]
+        lines += ["## Target: the plan", "",
+                  "Judge the plan in `%s` against the spec. Read the whole spec and the whole todo file." %
+                  project.rel(project.todo_path), ""]
     elif target == "ROUND":
-        lines += ["## Target: the whole product",
+        lines += ["## Target: the whole product", "",
                   "All active items pass. Judge the product as a user would, from a clean start.",
-                  "Spec: `%s`. Todo file: `%s`." % (project.config["spec"], project.rel(project.todo_path)), ""]
+                  "Read the spec first. Then use the product. Look at the todo file only to avoid duplicate proposals.",
+                  ""]
     else:
         item = project.find(items, target)
         lines += ["## Target: item %s" % target, "", "```json",
                   json.dumps(item, indent=2, ensure_ascii=False), "```", "",
-                  "Find its commits with `git log --grep %s`. Run every step yourself." % target, ""]
+                  "Its commits: `git log --grep %s`. Run every step yourself." % target,
+                  "Check the spec section in `source` too: the item must meet the spec, not only its steps.", ""]
     lines += ["## Criteria", "",
               "Answer every gate and every question. `no` on a gate fails the target. "
               "`no` on a should-question is a gap: propose an item that closes it. "
-              "Use `n/a` only when the question cannot apply, and say why in evidence.", ""]
+              "Use `n/a` only when the question cannot apply, and say why in evidence. "
+              "Evidence is concrete: a command and its output, file:line, or a screenshot path.", ""]
     for criterion in criteria:
         lines += ["### %s@%s — %s" % (criterion["id"], criterion["version"], criterion["title"]), "",
-                  criterion["body"], ""]
-    lines += ["## Rules for proposed items",
+                  _demote(criterion["body"]), ""]
+    cap = project.config["judge"]["max_new_items"]
+    lines += ["## Rules for proposed items", "",
               "- One observable behavior per item, with steps that check it.",
               "- Set origin to lens:<criterion-id>#<question-id>.",
               "- Leave out priority to queue the item right after the target. Set a lower number only for urgent work.",
               "- Do not propose work that an existing item already covers. Read the todo file first.",
-              "- Propose at most %d items. Put the most valuable first." % project.config["judge"]["max_new_items"],
+              "- A failed gate is fixed in the target itself. Propose items for gaps, not for failed gates%s." %
+              ("" if target not in SPECIAL_TARGETS else ", unless the gap is missing work"),
+              "- Propose at most %d items. Put the most valuable first." % cap if target not in SPECIAL_TARGETS
+              else "- Propose every missing item. Put the most valuable first.",
               "- Propose a criteria change only when the same kind of gap is likely to repeat.", "",
               "If you cannot judge (for example, the app does not start), set `blocked` to the reason.", "",
-              "## Output",
-              "Write this JSON to `%s` (create the folder if needed). Replace every placeholder. "
-              "Remove the example entries of proposed_items and criteria_proposals if you have none." % inbox,
-              "", "```json", json.dumps(skeleton, indent=2, ensure_ascii=False), "```"]
+              "## Output", "",
+              "Write the verdict as JSON to `%s` (create the folder if needed)." % inbox,
+              "Replace every placeholder. Use empty lists when you have no proposals.", "",
+              "```json", verdict_skeleton(target, criteria), "```"]
     return "\n".join(lines)
 
 
@@ -1013,6 +1052,11 @@ def cmd_init(project, args):
         config = read_json(SKILL_DIR / "templates" / "config.json")
         if args.spec:
             config["spec"] = args.spec
+        if args.criteria:
+            config["criteria_dirs"] = config["criteria_dirs"] + [c for c in args.criteria
+                                                                 if c not in config["criteria_dirs"]]
+        if args.no_defaults:
+            config["inherit_defaults"] = False
         write_json(config_path, config)
         created.append(config_path)
         project.config = deep_merge(DEFAULT_CONFIG, config)
@@ -1071,23 +1115,24 @@ def cmd_status(project, args):
         return
     it = data["items"]
     print("todo-loop: %s" % data["root"])
-    print("items   %d active (%d superseded) · %d passing · %d failing" %
+    print("items   %d active (%d superseded) · %d passing · %d open" %
           (it["active"], it["superseded"], it["passing"], it["failing"]))
     print("        awaiting judge %d · stale %d · blocked %d · waiting on deps %d" %
           (it["awaiting_judge"], it["stale"], it["blocked"], it["waiting_on_deps"]))
     if data["areas"]:
         print("areas   " + " · ".join("%s %s" % kv for kv in data["areas"].items()))
     cr = data["criteria"]
-    print("criteria %d active %s · fingerprint %s" % (cr["active"], cr["by_origin"], cr["fingerprint"]))
+    origins = ", ".join("%s %d" % kv for kv in sorted(cr["by_origin"].items()))
+    print("criteria %d active (%s) · fingerprint %s" % (cr["active"], origins, cr["fingerprint"]))
     plan = data["plan"]
-    print("plan    %s" % ("not judged" if not plan else "%s (runs %d, confirmed %s)" %
-                          (plan["verdict"], plan.get("runs", 0), plan.get("confirmed", False))))
+    print("plan    %s" % ("not judged" if not plan else "%s (judged %d×, %s)" % (
+        plan["verdict"], plan.get("runs", 0), "confirmed" if plan.get("confirmed") else "not confirmed")))
     if data["rounds"]:
         last = data["rounds"][-1]
         print("rounds  %d · last: %s, +%d items" % (len(data["rounds"]), last["verdict"], last["new_items"]))
     nxt = data["next"]
     detail = nxt.get("target") or ", ".join(nxt.get("targets", []))
-    print("next    %s %s — %s" % (nxt["action"], detail, nxt["reason"]))
+    print("next    %s — %s" % (" ".join(x for x in (nxt["action"], detail) if x), nxt["reason"]))
 
 
 def cmd_next(project, args):
@@ -1104,8 +1149,14 @@ def cmd_list(project, args):
     items = project.load_items()
     groups = project.classify(items)
     selected = items if args.filter == "all" else groups[args.filter]
+    marks = {}
+    for key, mark in (("passing", "x"), ("awaiting", "?"), ("stale", "~"), ("blocked", "b"), ("superseded", "-")):
+        for entry in groups[key]:
+            marks[entry["id"]] = mark
+    if args.filter == "all":
+        print("[x] judged pass  [?] awaiting judge  [~] stale  [b] blocked  [-] superseded  [ ] open")
     for item in selected:
-        mark = "x" if item.get("passes") else " "
+        mark = marks.get(item["id"], " ")
         print("[%s] %s p%s %-12s %s" % (mark, item["id"], item.get("priority"), item.get("area") or "-",
                                         item["description"]))
 
@@ -1226,6 +1277,38 @@ def cmd_record(project, args):
     if not args.dry_run and not args.keep and path.parent.name == "inbox":
         path.unlink()
     print_json(results if len(results) > 1 else results[0])
+
+
+def recurring_gaps(project, minimum=2):
+    path = project.judgements_dir / "index.jsonl"
+    if not path.exists():
+        return []
+    seen = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        for key in entry.get("no", []):
+            bucket = seen.setdefault(key, {"question": key, "targets": [], "areas": []})
+            if entry["target"] not in bucket["targets"]:
+                bucket["targets"].append(entry["target"])
+            if entry.get("area") and entry["area"] not in bucket["areas"]:
+                bucket["areas"].append(entry["area"])
+    gaps = [g for g in seen.values() if len(g["targets"]) >= minimum]
+    return sorted(gaps, key=lambda g: (-len(g["targets"]), g["question"]))
+
+
+def cmd_gaps(project, args):
+    gaps = recurring_gaps(project, args.min)
+    if args.json:
+        print_json(gaps)
+        return
+    if not gaps:
+        print("no question was answered 'no' for %d or more targets" % args.min)
+        return
+    for gap in gaps:
+        print("%-28s %d targets: %s%s" % (gap["question"], len(gap["targets"]), ", ".join(gap["targets"]),
+                                        "  areas: %s" % ", ".join(gap["areas"]) if gap["areas"] else ""))
 
 
 def cmd_confirm_plan(project, args):
@@ -1385,6 +1468,9 @@ def build_parser():
 
     p = sub.add_parser("init", help="create .todo-loop/, todo.json and the progress file")
     p.add_argument("--spec", help="path of the spec file")
+    p.add_argument("--criteria", action="append", metavar="DIR",
+                   help="extra criteria folder to use (repeatable; later folders override earlier ones)")
+    p.add_argument("--no-defaults", action="store_true", help="do not load the default criteria")
     p.add_argument("--force", action="store_true", help="rewrite config.json from the template")
     p.set_defaults(func=cmd_init)
 
@@ -1440,6 +1526,11 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--keep", action="store_true", help="keep the inbox file")
     p.set_defaults(func=cmd_record)
+
+    p = sub.add_parser("gaps", help="questions answered 'no' across several targets (evolve trigger)")
+    p.add_argument("--min", type=int, default=2, help="minimum number of targets (default 2)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_gaps)
 
     sub.add_parser("confirm-plan", help="record that the user approved the plan").set_defaults(func=cmd_confirm_plan)
 

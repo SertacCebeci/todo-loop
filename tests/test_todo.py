@@ -93,6 +93,21 @@ class InitAndAddTests(EngineTest):
         self.assertEqual(json.loads((self.tmp / ".todo-loop/config.json").read_text())["spec"], "spec.md")
         self.assertEqual(self.next()["action"], "plan")
 
+    def test_init_with_external_criteria_and_no_defaults(self):
+        shared = self.tmp / "shared"
+        shared.mkdir()
+        (shared / "house.md").write_text("---\nid: house-style\ntitle: House\norigin: user\nstatus: active\n"
+                                         "version: 1\n---\n## Questions\n- [Q1] Uses house style?\n")
+        other = Path(tempfile.mkdtemp())
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                todo.main(["--root", str(other), "init", "--criteria", str(shared), "--no-defaults"])
+            ids = set(todo.Project(other).all_criteria())
+            self.assertEqual(ids, {"house-style"})
+        finally:
+            shutil.rmtree(other)
+
     def test_add_assigns_ids_defaults_and_priority(self):
         self.add(item("first"), item("second", priority=50))
         items = self.project.load_items()
@@ -349,6 +364,38 @@ class LoopTests(EngineTest):
         for criterion in self.project.criteria_for("T-001"):
             self.assertIn("%s@%s" % (criterion["id"], criterion["version"]), text)
         self.assertIn(".todo-loop/judgements/inbox/T-001.json", text)
+
+    def test_prompt_engine_command_and_headings(self):
+        self.add(item("a"))
+        text = self.run_cli("prompt", "T-001")
+        self.assertRegex(text, r'--root "[^"]+" status')
+        self.assertNotIn("\n## Gates", text)
+        self.assertIn("\n#### Gates", text)
+        self.assertIn('{"q": "G1", "answer": "yes|no|n/a", "evidence": "..."}', text)
+
+    def test_gaps_reports_questions_failed_on_several_items(self):
+        self.add(item("a", area="ui/editor"), item("b", area="ui/list"), item("c"))
+        self.pass_plan()
+        for target in ("T-001", "T-002", "T-003"):
+            self.run_cli("mark", target, "--passes", "true", "--evidence", "x")
+            verdict = all_yes(self.project, target)
+            if target != "T-003":
+                set_answer(verdict, "edge-cases", "Q2", "no")
+            self.judge(target, verdict)
+        gaps = todo.recurring_gaps(self.project)
+        self.assertEqual([g["question"] for g in gaps], ["edge-cases#Q2"])
+        self.assertEqual(gaps[0]["targets"], ["T-001", "T-002"])
+        self.assertEqual(gaps[0]["areas"], ["ui/editor", "ui/list"])
+        self.assertIn("edge-cases#Q2", self.run_cli("gaps"))
+
+    def test_report_starts_with_findings(self):
+        self.add(item("a"))
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        report = self.tmp / self.judge("T-001", set_answer(all_yes(self.project, "T-001"),
+                                                           "edge-cases", "Q1", "no"))["report"]
+        text = report.read_text()
+        self.assertLess(text.index("## Findings"), text.index("## core-"))
+        self.assertIn("gap edge-cases#Q1", text)
 
     def test_record_from_inbox_and_cleanup(self):
         self.add(item("a"))
