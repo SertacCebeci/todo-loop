@@ -15,9 +15,15 @@ judge should ask…", "for the API part…".
    - If you cannot tell, ask once. With no answer, use a should-question.
 2. Decide the scope: which areas, categories or phases. Ask if the user named
    no part of the program and the rule clearly does not fit all parts.
-3. If a user criterion with the same scope exists, add the line to it and
-   bump it: `todo.py criterion-bump <id> --note "<what the user said>"`.
-   Otherwise create one:
+3. Look for overlap first: `todo.py criteria --full`. If a criterion already
+   asks the same thing:
+   - a `user` or `agent` criterion: edit the line (for example, move a
+     question to Gates), then `todo.py criterion-bump <id> --note "<what the user said>"`;
+   - a `default` criterion: `todo.py criterion-override <id> --origin user`,
+     edit the copy, then bump it.
+
+   If a user criterion with the same scope exists, add the line to it and
+   bump it. Otherwise create one:
 
    ```bash
    python3 $SKILL/scripts/todo.py criterion-new --id search-speed \
@@ -28,7 +34,22 @@ judge should ask…", "for the API part…".
 
 4. Commit alone: `criteria(search-speed): add user criterion`.
 5. Add a line to "Criteria changes" in the progress file.
-6. Run `next`. Passing items in scope are now stale and get judged again.
+6. Run `next`. It returns `plan-criterion` (see below). After that, passing
+   items in scope are stale and get judged again.
+
+## When `next` says `plan-criterion`
+
+A user or agent criterion is new or has changed since the plan last took it
+into account. The engine notices this for criteria made with `criterion-new`
+and for files the user wrote or edited by hand.
+
+1. `todo.py criteria --full` and read the listed criteria.
+2. Ask: does a criterion need work that no item covers? Example: "every
+   command has `--help`" needs one item per command that lacks it. A rule that
+   only changes how existing work is judged needs no item.
+3. Add the items (`origin: user` for user criteria, `agent` for yours;
+   `source`: the criterion file).
+4. `todo.py criterion-planned <id>` (or `--all`), then commit.
 
 To change a default for this project, run `todo.py criterion-override <id>
 --origin user`, edit the copy, then `criterion-bump`. To turn a default off,

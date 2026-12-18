@@ -38,16 +38,17 @@ delete or rewrite them.
 
 ## When `next` says `revise-plan`
 
-The plan failed a gate. Read the report named in `report`.
+The plan failed a gate, and the judge did not propose items for every failed
+gate. `failed_gates` lists the ones left. Read the report named in `report`.
 
 - Missing coverage: add items.
 - An item is not atomic or not verifiable: add the replacement items, then
   `todo.py supersede <old> <new>` for each replaced item.
 - Never edit `description` or `steps` of an existing item. Never delete an item.
 
-Then commit (`todo-loop: revise plan`) and run `todo.py next` again. If the
-judge's own added items already fixed every failed gate, run the PLAN
-judgement again directly.
+Then commit (`todo-loop: revise plan`) and run `todo.py next` again: it asks
+for a new PLAN judgement. When the judge's own items cover every failed gate,
+`next` skips `revise-plan` and asks for the new judgement directly.
 
 ## When `next` says `confirm-plan`
 

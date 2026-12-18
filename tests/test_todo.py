@@ -246,17 +246,32 @@ class LoopTests(EngineTest):
         result = self.judge("PLAN", verdict)
         self.assertEqual(result["verdict"], "fail")
         self.assertEqual(result["added"], ["T-002"])
-        # Items the judge added do not count as a revision: the agent must look at the report first.
-        self.assertEqual(self.next()["action"], "revise-plan")
+        # The judge's item covers the only failed gate, so the plan is judged again directly.
+        self.assertEqual(self.next()["action"], "judge")
+        verdict = set_answer(all_yes(self.project, "PLAN"), "plan-atomicity", "G1", "no")
+        self.judge("PLAN", verdict)
+        nxt = self.next()
+        self.assertEqual((nxt["action"], nxt["failed_gates"]), ("revise-plan", ["plan-atomicity#G1"]))
         self.add(item("split of a"))
         self.assertEqual(self.next()["action"], "judge")
-        self.judge("PLAN", set_answer(all_yes(self.project, "PLAN"), "plan-coverage", "G1", "no"))
-        self.assertEqual(self.next()["action"], "revise-plan")
-        self.add(item("fix"))
         self.judge("PLAN", all_yes(self.project, "PLAN"))
         self.assertEqual(self.next()["action"], "confirm-plan")
         self.run_cli("confirm-plan")
         self.assertEqual(self.next()["action"], "work")
+
+    def test_new_user_criterion_asks_for_plan_items(self):
+        self.write_criterion("old.md", "## Questions\n- Old rule?\n")
+        self.add(item("a"))
+        self.pass_plan()
+        self.assertEqual(self.next()["action"], "work")  # the plan judge saw "old"
+        self.run_cli("criterion-new", "--id", "help-text", "--title", "Every command has --help",
+                     "--origin", "user", "--gate", "--help exists")
+        nxt = self.next()
+        self.assertEqual((nxt["action"], nxt["criteria"]), ("plan-criterion", ["help-text"]))
+        self.run_cli("criterion-planned", "--all")
+        self.assertEqual(self.next()["action"], "work")
+        self.run_cli("criterion-bump", "help-text", "--note", "also for subcommands")
+        self.assertEqual(self.next()["action"], "plan-criterion")
 
     def test_plan_escalates_after_max_failures(self):
         self.add(item("a"))
@@ -350,6 +365,8 @@ class LoopTests(EngineTest):
         self.assertEqual(self.next()["action"], "judge")  # ROUND
         self.run_cli("criterion-new", "--id", "tone", "--title", "Friendly tone", "--origin", "user",
                      "--question", "Are messages friendly?")
+        self.assertEqual(self.next()["action"], "plan-criterion")
+        self.run_cli("criterion-planned", "tone")
         nxt = self.next()
         self.assertEqual((nxt["action"], nxt.get("targets")), ("judge", ["T-001"]))
         self.judge("T-001", all_yes(self.project, "T-001"))

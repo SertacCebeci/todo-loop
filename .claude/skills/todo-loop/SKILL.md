@@ -41,6 +41,7 @@ and run `next` again.
 | `judge` | Run a fresh judge subagent per target, then `record-judgement`. | references/judge-phase.md |
 | `revise-plan` | Fix the failed plan gates: add items, supersede bad ones. | references/plan-phase.md |
 | `confirm-plan` | Show the plan to the user and ask for approval. Then `confirm-plan`. | references/plan-phase.md |
+| `plan-criterion` | A user or agent criterion is new or changed. Add items for work it needs, then `criterion-planned`. | references/evolve.md |
 | `work` | Build the target item, self-verify, `mark --passes true --evidence …`. | references/work-phase.md |
 | `blocked` | Stop. Tell the user which items are blocked and why. | — |
 | `escalate` | Stop. Tell the user what keeps failing and ask how to go on. | — |
@@ -99,6 +100,7 @@ in a git pre-commit hook.
 | `record-judgement <target> [--file F] [--dry-run]` | Apply a verdict. |
 | `confirm-plan` | Record the user's approval of the plan. |
 | `gaps [--min N]` | Questions answered `no` on N+ targets (default 2). |
+| `criterion-planned <id>… \| --all` | Record that the plan covers new or changed criteria. |
 | `criterion-new`, `criterion-override`, `criterion-bump` | Create, copy a default, version a criterion. |
 | `validate` | Check `todo.json` and all criteria. |
 | `check-append-only [--base REF \| --staged]`, `install-hook` | Enforce append-only via git. |

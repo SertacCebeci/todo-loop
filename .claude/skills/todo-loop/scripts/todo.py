@@ -521,6 +521,7 @@ class Project:
         state.setdefault("plan", None)
         state.setdefault("rounds", [])
         state.setdefault("criteria_log", [])
+        state.setdefault("planned_criteria", {})
         return state
 
     def save_state(self, state):
@@ -569,6 +570,12 @@ class Project:
         else:
             phase, item = "work", self.find(items if items is not None else self.load_items(), target)
         return [c for c in self.active_criteria() if criterion_applies(c, phase, item)]
+
+    def unplanned_criteria(self, state):
+        """User and agent criteria that the plan has not taken into account yet."""
+        planned = state.get("planned_criteria") or {}
+        return [c for c in self.active_criteria()
+                if c["origin"] != "default" and planned.get(c["id"]) != c["revision"]]
 
     def fingerprint(self, phase=None):
         pairs = sorted(
@@ -652,12 +659,18 @@ class Project:
         if plan.get("verdict") == "fail":
             if plan_runs >= loop["max_plan_judgements"]:
                 return {"action": "escalate", "reason": "plan failed judgement %d times" % plan_runs}
-            if plan.get("todo_hash") == items_hash(items):
+            if plan.get("todo_hash") == items_hash(items) and plan.get("unaddressed", True):
                 return {"action": "revise-plan", "report": plan.get("file"),
+                        "failed_gates": plan.get("unaddressed") if isinstance(plan.get("unaddressed"), list) else [],
                         "reason": "plan failed its judgement; fix the failed gates in the todo file"}
-            return {"action": "judge", "target": "PLAN", "reason": "plan was revised; judge it again"}
+            return {"action": "judge", "target": "PLAN",
+                    "reason": "plan was revised (or the judge's items cover every failed gate); judge it again"}
         if loop.get("confirm_plan", True) and not plan.get("confirmed"):
             return {"action": "confirm-plan", "reason": "show the plan summary to the user and ask for approval"}
+        unplanned = self.unplanned_criteria(state)
+        if unplanned:
+            return {"action": "plan-criterion", "criteria": [c["id"] for c in unplanned],
+                    "reason": "new or changed criteria; add items for work they need, then run criterion-planned"}
 
         groups = self.classify(items)
         batch = self.config["judge"]["batch_size"]
@@ -880,7 +893,14 @@ def record_judgement(project, target, verdict, dry_run=False):
 
     if target == "PLAN":
         previous = state.get("plan") or {}
+        covered = {str(p.get("origin", ""))[len("lens:"):] for p in take}
+        unaddressed = sorted("%s#%s" % (c["id"], g["id"]) for c in criteria for g in c["gates"]
+                             if answers.get(c["id"], {}).get(g["id"], {}).get("answer") == "no"
+                             and "%s#%s" % (c["id"], g["id"]) not in covered)
+        state["planned_criteria"] = {c["id"]: c["revision"] for c in project.active_criteria()
+                                     if c["origin"] != "default"}
         state["plan"] = dict(record, runs=previous.get("runs", 0) + 1, todo_hash=items_hash(items),
+                             unaddressed=unaddressed,
                              confirmed=previous.get("confirmed", False) if verdict_name != "fail" else False)
     elif target == "ROUND":
         state["rounds"].append(dict(record, n=round_no, new_items=len(added),
@@ -1355,6 +1375,20 @@ def cmd_gaps(project, args):
                                         "  areas: %s" % ", ".join(gap["areas"]) if gap["areas"] else ""))
 
 
+def cmd_criterion_planned(project, args):
+    state = project.load_state()
+    active = {c["id"]: c for c in project.active_criteria()}
+    ids = [c["id"] for c in project.unplanned_criteria(state)] if args.all else args.ids
+    if not ids:
+        raise TodoError("give criterion ids or --all")
+    for cid in ids:
+        if cid not in active:
+            raise TodoError("no active criterion %s" % cid)
+        state["planned_criteria"][cid] = active[cid]["revision"]
+    project.save_state(state)
+    print("planned: %s" % ", ".join(ids))
+
+
 def cmd_confirm_plan(project, args):
     state = project.load_state()
     if not state.get("plan") or state["plan"].get("verdict") == "fail":
@@ -1576,6 +1610,11 @@ def build_parser():
     p.add_argument("--min", type=int, default=2, help="minimum number of targets (default 2)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_gaps)
+
+    p = sub.add_parser("criterion-planned", help="record that the plan covers new or changed criteria")
+    p.add_argument("ids", nargs="*")
+    p.add_argument("--all", action="store_true", help="every criterion that next lists")
+    p.set_defaults(func=cmd_criterion_planned)
 
     sub.add_parser("confirm-plan", help="record that the user approved the plan").set_defaults(func=cmd_confirm_plan)
 
