@@ -3,6 +3,11 @@
 Spec: {spec}
 Todo file: {todo_file}
 
+## User requests
+
+<!-- What the user said about goals, taste and priorities, with the date.
+     The judge reads this section for the intent lens. -->
+
 ## Criteria changes
 
 <!-- One line per change: date, criterion id@version, origin, what changed, why. -->
