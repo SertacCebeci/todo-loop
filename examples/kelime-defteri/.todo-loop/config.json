@@ -1,0 +1,26 @@
+{
+  "spec": "spec.md",
+  "todo_file": "todo.json",
+  "progress_file": "todo-progress.md",
+  "template": "${skill}/templates/todo",
+  "criteria_dir": ".todo-loop/criteria",
+  "criteria_dirs": [],
+  "inherit_defaults": true,
+  "defaults_dir": "${skill}/defaults/criteria",
+  "disable": [],
+  "judge": {
+    "batch_size": 1,
+    "max_new_items": 3
+  },
+  "evolve": {
+    "agent_criteria": "auto",
+    "max_new_criteria_per_round": 2
+  },
+  "loop": {
+    "confirm_plan": true,
+    "items_per_session": 3,
+    "max_rounds": 5,
+    "max_total_items": 500,
+    "max_plan_judgements": 3
+  }
+}
