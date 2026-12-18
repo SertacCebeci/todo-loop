@@ -105,6 +105,12 @@ class InitAndAddTests(EngineTest):
                 todo.main(["--root", str(other), "init", "--criteria", str(shared), "--no-defaults"])
             ids = set(todo.Project(other).all_criteria())
             self.assertEqual(ids, {"house-style"})
+            # The project's own folder wins over a shared folder.
+            (other / ".todo-loop/criteria/house.md").write_text("---\nid: house-style\ntitle: Local\n---\n"
+                                                                 "## Questions\n- Local rule?\n")
+            self.assertEqual(todo.Project(other).all_criteria()["house-style"]["title"], "Local")
+            self.assertEqual(json.loads((other / ".todo-loop/config.json").read_text())["criteria_dirs"],
+                             [str(shared)])
         finally:
             shutil.rmtree(other)
 

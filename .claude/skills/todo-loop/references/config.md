@@ -9,8 +9,18 @@ copy of `templates/config.json`.
 1. `.todo-loop/config.json` in the project (`--root`, default: current folder).
 2. The built-in defaults in `todo.py` (same values as `templates/config.json`).
 
-`todo.py init --criteria <dir>` adds a criteria folder (repeatable).
-`todo.py init --no-defaults` turns the defaults off.
+## Criteria layers
+
+Criteria load in three layers. A later layer replaces an earlier criterion
+with the same id:
+
+1. `defaults_dir` (the skill's defaults), unless `inherit_defaults` is false.
+2. Each folder in `criteria_dirs`, in order.
+3. `criteria_dir` (the project's own folder).
+
+`todo.py init --criteria <dir>` adds a shared folder (repeatable).
+`todo.py init --no-defaults` turns the defaults off. `todo.py criteria`
+lists every criterion with the file it came from.
 
 In any path, `${skill}` means the skill folder. Relative paths start at the
 project root.
@@ -23,8 +33,9 @@ project root.
 | `todo_file` | `todo.json` | The todo list. |
 | `progress_file` | `todo-progress.md` | Session notes for the next agent. |
 | `template` | `${skill}/templates/todo` | Folder with `schema.json` (or a path to a schema file). Defines the todo.json format. |
-| `criteria_dirs` | `[".todo-loop/criteria"]` | Project criteria folders. Later folders override earlier ones by id. New criteria go to the first one. |
-| `inherit_defaults` | `true` | Also load `defaults_dir` (loaded first, so the project overrides it). |
+| `criteria_dir` | `.todo-loop/criteria` | The project's own criteria. Loaded last, so it wins by id. New criteria are written here. |
+| `criteria_dirs` | `[]` | Shared criteria folders (a team folder, a folder the user points to). Loaded after the defaults and before `criteria_dir`, in list order. |
+| `inherit_defaults` | `true` | Also load `defaults_dir` (loaded first, so everything else overrides it). |
 | `defaults_dir` | `${skill}/defaults/criteria` | Default criteria. Point it to a shared team folder to change the defaults for many projects. |
 | `disable` | `[]` | Criterion ids to ignore. |
 | `judge.batch_size` | `1` | Items that wait for the judge before `next` asks for a judgement. 1 = judge after every item. |
@@ -52,5 +63,6 @@ Rules:
 
 ## Shared criteria for a team
 
-Set `defaults_dir` to a shared folder (for example a git submodule). Keep
-project-only criteria in `.todo-loop/criteria`.
+Put the team's criteria in a shared folder (for example a git submodule) and
+add it to `criteria_dirs`. To replace the skill's defaults completely, point
+`defaults_dir` to it instead. Keep project-only criteria in `criteria_dir`.

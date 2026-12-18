@@ -37,7 +37,8 @@ DEFAULT_CONFIG = {
     "todo_file": "todo.json",
     "progress_file": "todo-progress.md",
     "template": "${skill}/templates/todo",
-    "criteria_dirs": [".todo-loop/criteria"],
+    "criteria_dir": ".todo-loop/criteria",
+    "criteria_dirs": [],
     "inherit_defaults": True,
     "defaults_dir": "${skill}/defaults/criteria",
     "disable": [],
@@ -530,8 +531,14 @@ class Project:
         dirs = []
         if self.config.get("inherit_defaults", True):
             dirs.append(self.resolve(self.config["defaults_dir"]))
-        dirs += [self.resolve(d) for d in self.config.get("criteria_dirs", [])]
+        dirs += [self.resolve(d) for d in self.config.get("criteria_dirs") or []]
+        dirs.append(self.project_criteria_dir)
         return dirs
+
+    @property
+    def project_criteria_dir(self):
+        """The project's own criteria: loaded last (wins by id) and where new criteria are written."""
+        return self.resolve(self.config["criteria_dir"])
 
     def all_criteria(self):
         """Every criterion file, later layers override earlier ones by id."""
@@ -1034,8 +1041,8 @@ def criteria_history_errors(project, base, staged):
     """Project criteria may not disappear, keep their origin, and bump the version on edits."""
     errors = []
     tree = "HEAD" if staged else base
-    for directory in project.config.get("criteria_dirs", []):
-        rel_dir = project.rel(project.resolve(directory))
+    for directory in [project.project_criteria_dir]:
+        rel_dir = project.rel(directory)
         code, out = git(project, "ls-tree", "-r", "--name-only", tree, "--", rel_dir)
         if code != 0:
             continue
@@ -1084,18 +1091,18 @@ def cmd_init(project, args):
         if args.spec:
             config["spec"] = args.spec
         if args.criteria:
-            config["criteria_dirs"] = config["criteria_dirs"] + [c for c in args.criteria
-                                                                 if c not in config["criteria_dirs"]]
+            config["criteria_dirs"] = config.get("criteria_dirs", []) + [
+                c for c in args.criteria if c not in config.get("criteria_dirs", [])]
         if args.no_defaults:
             config["inherit_defaults"] = False
         write_json(config_path, config)
         created.append(config_path)
         project.config = deep_merge(DEFAULT_CONFIG, config)
-    for directory in [project.resolve(d) for d in project.config["criteria_dirs"]] + [project.judgements_dir / "inbox"]:
+    for directory in [project.project_criteria_dir, project.judgements_dir / "inbox"]:
         if not directory.exists():
             directory.mkdir(parents=True)
             created.append(directory)
-    readme = project.resolve(project.config["criteria_dirs"][0]) / "README.md"
+    readme = project.project_criteria_dir / "README.md"
     if not readme.exists():
         readme.write_text(
             "# Project criteria\n\n"
@@ -1419,7 +1426,7 @@ def cmd_criterion_new(project, args):
     cid = _slug(args.id)
     if cid in project.all_criteria() and project.all_criteria()[cid]["origin"] != "default":
         raise TodoError("criterion %s already exists: %s" % (cid, project.all_criteria()[cid]["path"]))
-    directory = project.resolve(args.dir or project.config["criteria_dirs"][0])
+    directory = project.resolve(args.dir) if args.dir else project.project_criteria_dir
     path = directory / ("%s.md" % cid)
     if path.exists():
         raise TodoError("%s exists" % path)
@@ -1455,7 +1462,7 @@ def cmd_criterion_override(project, args):
     source = criteria[args.id]
     if source["origin"] != "default":
         raise TodoError("%s is already a project criterion: %s" % (args.id, source["path"]))
-    directory = project.resolve(project.config["criteria_dirs"][0])
+    directory = project.project_criteria_dir
     path = directory / ("%s.md" % args.id)
     text = Path(source["path"]).read_text(encoding="utf-8")
     text = _set_frontmatter(text, "origin", args.origin)
@@ -1506,7 +1513,8 @@ def build_parser():
     p = sub.add_parser("init", help="create .todo-loop/, todo.json and the progress file")
     p.add_argument("--spec", help="path of the spec file")
     p.add_argument("--criteria", action="append", metavar="DIR",
-                   help="extra criteria folder to use (repeatable; later folders override earlier ones)")
+                   help="shared criteria folder (repeatable). Order of precedence: defaults < shared "
+                        "folders in the given order < the project's own .todo-loop/criteria")
     p.add_argument("--no-defaults", action="store_true", help="do not load the default criteria")
     p.add_argument("--force", action="store_true", help="rewrite config.json from the template")
     p.set_defaults(func=cmd_init)
@@ -1591,7 +1599,7 @@ def build_parser():
     p.add_argument("--tags", help="comma-separated")
     p.add_argument("--phases", help="comma-separated: plan, work, round (default: work)")
     p.add_argument("--source", help="where this came from (user message, judgement file)")
-    p.add_argument("--dir", help="target folder (default: first criteria_dirs entry)")
+    p.add_argument("--dir", help="target folder (default: criteria_dir, the project's own folder)")
     p.set_defaults(func=cmd_criterion_new)
 
     p = sub.add_parser("criterion-override", help="copy a default criterion into the project")
