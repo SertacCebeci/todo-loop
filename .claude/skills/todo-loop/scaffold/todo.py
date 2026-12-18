@@ -712,6 +712,11 @@ class Project:
                         "reason": "plan failed its judgement; fix the failed gates in the todo file"}
             return {"action": "judge", "target": "PLAN",
                     "reason": "plan was revised (or the judge's items cover every failed gate); judge it again"}
+        if plan.get("open_gaps") and not plan.get("confirmed") and plan.get("todo_hash") == items_hash(items):
+            return {"action": "revise-plan", "report": plan.get("file"), "open_gaps": plan["open_gaps"],
+                    "reason": "the plan judgement found gaps that no proposed item closes; fix them in the "
+                              "todo file (mark --depends-on/--priority, add or supersede items), or show them "
+                              "to the user at confirm-plan"}
         if loop.get("confirm_plan", True) and not plan.get("confirmed"):
             return {"action": "confirm-plan", "reason": "show the plan summary to the user and ask for approval"}
         unplanned = self.unplanned_criteria(state)
@@ -975,13 +980,16 @@ def record_judgement(project, target, verdict, dry_run=False):
 
     if target == "PLAN":
         previous = state.get("plan") or {}
-        covered = {str(p.get("origin", ""))[len("lens:"):] for p in take}
-        unaddressed = sorted("%s#%s" % (c["id"], g["id"]) for c in criteria for g in c["gates"]
-                             if answers.get(c["id"], {}).get(g["id"], {}).get("answer") == "no"
-                             and "%s#%s" % (c["id"], g["id"]) not in covered)
+        proposed_for = {str(p.get("origin", ""))[len("lens:"):] for p in take}
+
+        def open_answers(kind):
+            return sorted("%s#%s" % (c["id"], q["id"]) for c in criteria for q in c[kind]
+                          if answers.get(c["id"], {}).get(q["id"], {}).get("answer") == "no"
+                          and (kind == "gates" or q["severity"] == "should")
+                          and "%s#%s" % (c["id"], q["id"]) not in proposed_for)
         state["planned_criteria"] = {c["id"]: c["revision"] for c in project.active_criteria()}
         state["plan"] = dict(record, runs=previous.get("runs", 0) + 1, todo_hash=items_hash(items),
-                             unaddressed=unaddressed,
+                             unaddressed=open_answers("gates"), open_gaps=open_answers("questions"),
                              confirmed=previous.get("confirmed", False) if verdict_name != "fail" else False)
     elif target == "ROUND":
         state["rounds"].append(dict(record, n=round_no, new_items=len(added),
@@ -1002,14 +1010,8 @@ def record_judgement(project, target, verdict, dry_run=False):
     }
     if covered:
         result["covered"] = covered
-    if dry_run:
-        return result
-    project.save_items(items)
-    project.save_state(state)
-    report_path.write_text(
-        render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings,
-                         covered),
-        encoding="utf-8")
+    report = render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings,
+                              covered)
     entry = {"target": target, "verdict": verdict_name, "at": record["at"], "file": record["file"],
              "added": result["added"],
              "no": sorted("%s#%s" % (cid, qid) for cid, bucket in answers.items()
@@ -1020,8 +1022,15 @@ def record_judgement(project, target, verdict, dry_run=False):
     if target not in SPECIAL_TARGETS:
         item = project.find(items, target)
         entry.update(area=item.get("area", ""), category=item.get("category", ""))
+    line = json.dumps(entry, ensure_ascii=False) + "\n"
+    json.dumps(result)
+    if dry_run:
+        return result
+    report_path.write_text(report, encoding="utf-8")
+    project.save_items(items)
+    project.save_state(state)
     with open(project.judgements_dir / "index.jsonl", "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        handle.write(line)
     return result
 
 
@@ -1081,7 +1090,7 @@ def verdict_skeleton(target, criteria):
         lines.append("    ]}%s" % ("," if ci < len(criteria) - 1 else ""))
     lines += ["  ],",
               '  "proposed_items": [',
-              '    {"category": "functional|style", "area": "...", "description": "one observable behavior",',
+              '    {"category": "functional|style|infra|docs", "area": "...", "description": "one observable behavior",',
               '     "steps": ["Step 1: ...", "Step 2: check ..."], "depends_on": [],',
               '     "origin": "lens:<criterion-id>#<question-id>", "rationale": "the evidence of the gap"}',
               "  ],",

@@ -366,6 +366,27 @@ class LoopTests(EngineTest):
         self.run_cli("confirm-plan")
         self.assertEqual(self.next()["action"], "work")
 
+    def test_plan_verdict_with_proposals_and_a_should_gap_records_cleanly(self):
+        self.add(item("a"), item("b"))
+        verdict = set_answer(all_yes(self.project, "PLAN"), "plan-atomicity", "Q3", "no")
+        verdict = set_answer(verdict, "plan-coverage", "Q1", "no")
+        verdict["proposed_items"] = [item("missing work", origin="lens:plan-coverage#Q1")]
+        inbox = self.tmp / ".todo-loop/judgements/inbox/PLAN.json"
+        inbox.write_text(json.dumps(verdict))
+        self.run_cli("record-judgement", "PLAN", "--dry-run")
+        self.assertEqual(len(self.project.load_items()), 2)
+        out = self.run_cli("record-judgement", "PLAN")
+        self.assertIn('"verdict": "gap"', out)
+        self.assertEqual(len(self.project.load_items()), 3)
+        self.assertTrue((self.tmp / ".todo-loop/judgements/PLAN.1.md").exists())
+        plan = self.project.load_state()["plan"]
+        self.assertEqual(plan["open_gaps"], ["plan-atomicity#Q3"])
+        # A gap that no proposed item closes goes back to the planner once.
+        action = self.next()
+        self.assertEqual((action["action"], action["open_gaps"]), ("revise-plan", ["plan-atomicity#Q3"]))
+        self.run_cli("mark", "T-002", "--depends-on", "T-001")
+        self.assertEqual(self.next()["action"], "confirm-plan")
+
     def test_new_user_criterion_asks_for_plan_items(self):
         self.write_criterion("old.md", "## Questions\n- Old rule?\n")
         self.add(item("a"))

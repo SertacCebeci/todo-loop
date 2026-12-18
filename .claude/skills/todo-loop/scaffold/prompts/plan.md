@@ -41,8 +41,18 @@ delete or rewrite them.
 
 ## When `next` says `revise-plan`
 
-The plan failed a gate, and the judge did not propose items for every failed
-gate. `failed_gates` lists the ones left. Read the report named in `report`.
+Two cases. Read the report named in `report` for both.
+
+- `failed_gates`: the plan failed a gate, and the judge did not propose items
+  for every failed gate. Fix each one. `next` then asks for a new judgement.
+- `open_gaps`: the plan passed, but should-questions failed that no proposed
+  item closes (for example, missing `depends_on`). Fix what you can. When
+  `todo.json` changes, `next` moves on to `confirm-plan` without a new
+  judgement. If a gap needs no change, say why to the user at `confirm-plan`.
+  With `loop.confirm_plan: false`, run `todo.py confirm-plan` yourself after
+  you handle the gaps.
+
+Ways to fix:
 
 - Missing coverage: add items.
 - An item is not atomic or not verifiable: add the replacement items, then
@@ -53,9 +63,10 @@ gate. `failed_gates` lists the ones left. Read the report named in `report`.
   scheduling fields, not spec content.
 - Never edit `description` or `steps` of an existing item. Never delete an item.
 
-Then commit (`todo-loop: revise plan`) and run `todo.py next` again: it asks
-for a new PLAN judgement. When the judge's own items cover every failed gate,
-`next` skips `revise-plan` and asks for the new judgement directly.
+Then commit (`todo-loop: revise plan`) and run `todo.py next` again. After
+failed gates it asks for a new PLAN judgement. When the judge's own items
+cover every failed gate, `next` skips `revise-plan` and asks for the new
+judgement directly.
 
 ## When `next` says `confirm-plan`
 
