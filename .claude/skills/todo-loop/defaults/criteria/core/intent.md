@@ -2,10 +2,10 @@
 id: core-intent
 title: The result is what the user asked for
 scope:
-  phases: [work, round]
+  phases: [work]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -26,5 +26,10 @@ result against the user's intent, not only against the written steps.
 
 ## Evidence
 
-- Read the item, the spec section in `source`, and recent user messages in the progress file.
+- Read the item, the spec section in `source`, and "User requests" in the progress file.
 - Run the item's steps. Compare the observed output with the description word by word.
+
+## Changelog
+
+- v1: created.
+- v2: work phase only; round/product.md judges the whole product.

@@ -9,7 +9,7 @@ The loader skips files named README.md and files that start with `_`.
 
 | File | Phase | Scope |
 |---|---|---|
-| core/intent.md | work, round | all items |
+| core/intent.md | work | all items |
 | core/correctness.md | work | all items |
 | plan/atomicity.md | plan | the whole plan |
 | plan/coverage.md | plan | the whole plan |
