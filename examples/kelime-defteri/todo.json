@@ -1187,6 +1187,19 @@
       "tests/test_cli_help.py::test_help_names_the_notebook_file_and_kelime_dosya; suite 8 tests OK",
       "regression: T-002 help still lists all five commands (TopLevelHelpTests)"
     ],
-    "judged": null
+    "judged": {
+      "verdict": "gap",
+      "criteria": {
+        "cli-contract": "2:79014751",
+        "core-correctness": "2:77799ea9",
+        "core-intent": "2:418c6fd6",
+        "edge-cases": "2:b8e7f1f6",
+        "maintainability": "1:b09992cd",
+        "security": "1:fe607977"
+      },
+      "round": 0,
+      "at": "2026-12-18T10:57:31+00:00",
+      "file": ".todo-loop/judgements/T-046.1.md"
+    }
   }
 ]
