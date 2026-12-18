@@ -28,14 +28,17 @@ delete or rewrite them.
 - One observable behavior per item. If the description needs "and", split it.
 - 2–5 steps for narrow items, 10+ steps for end-to-end flows. Each step is an
   action or a check with an expected result.
-- `category`: the kind of work, as in feature_list.json: `functional`
-  (behavior) or `style` (look and feel), also `infra` or `docs`. Do not put the
+- `category`: the kind of work: `functional` (behavior), `style` (look and
+  feel), `infra` (setup, tests, build) or `docs`. Do not put the
   part of the program here: that is `area`.
 - `priority`: lower runs first. Use gaps (10, 20, 30) so later items fit between.
   Foundations (setup, data model, core flow) come first. Polish comes last.
 - `depends_on`: only when an item cannot be verified before another one.
 - `origin`: `spec` for spec items, `user` for things the user said in the conversation.
-- `source`: the spec heading or the user message (for example `spec.md#search`).
+- `source`: where the item comes from. For the spec: the file, `#`, and the
+  heading in lower case with every run of other characters replaced by `-`
+  (`### tally <file>...` → `spec.md#tally-file`). For a user message: the date
+  and a short quote.
 - Cover the whole spec, including error states, empty states and
   non-functional requirements. There is no fixed item count.
 

@@ -17,7 +17,7 @@
       "category": {
         "type": "string",
         "minLength": 1,
-        "description": "Kind of work, as in feature_list.json: functional or style (also infra, docs). The part of the program goes in area."
+        "description": "Kind of work: functional, style, infra or docs. The part of the program goes in area."
       },
       "area": {
         "type": "string",

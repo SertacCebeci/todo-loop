@@ -23,14 +23,16 @@ point a project at files in this skill folder. Never read this skill's
 
 ## Scaffold a new project
 
-1. Find the spec or PRD. Ask the user for it if it is not clear. If there is
-   none, `init` writes a template to `spec.md`: fill it in with the user before
-   planning.
-2. Run:
+1. Find the spec or PRD. Ask the user for it if it is not clear.
+2. Run, with `--spec` naming the spec file:
 
    ```bash
-   python3 $SKILL/scaffold/todo.py init --root <project> --spec <spec file>
+   python3 $SKILL/scaffold/todo.py --root <project> init --spec <spec file>
    ```
+
+   With no spec yet, leave out `--spec`: `init` writes the spec template to
+   `spec.md`. Fill it in with the user (or from what they told you) before
+   planning, and commit it with the scaffold.
 
    - `--criteria <dir>` (repeatable): copy the user's criteria into the
      project. A file with the id of a default replaces it.
@@ -39,8 +41,9 @@ point a project at files in this skill folder. Never read this skill's
      Without this flag, `init` adds it, so any agent that opens the project
      finds the loop.
 3. Commit: `todo-loop: init`.
-4. Offer once to agree on criteria per part of the program
-   (`.todo-loop/prompts/configure.md`). The defaults work if the user declines.
+4. If the user is present, offer once to agree on criteria per part of the
+   program (`.todo-loop/prompts/configure.md`). The defaults work if the user
+   declines. In an unattended run, skip this step.
 5. Continue with "Drive an existing project".
 
 ## Drive an existing project
