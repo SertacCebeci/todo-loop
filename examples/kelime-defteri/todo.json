@@ -48,7 +48,7 @@
       "Step 3: check all five command names appear",
       "Step 4: check each has a Turkish one-line description"
     ],
-    "passes": false,
+    "passes": true,
     "priority": 20,
     "depends_on": [
       "T-001"
@@ -59,7 +59,11 @@
     "rationale": "",
     "superseded_by": null,
     "blocked": null,
-    "verified_by": [],
+    "verified_by": [
+      "./kelime --help → exit 0, lists ekle, liste, sil, quiz, disa-aktar each with a Turkish summary on one line",
+      "tests/test_cli_help.py (TopLevelHelpTests, 3 tests); full suite 7 tests OK",
+      "regression: T-001 steps re-run, suite passes and ~/.kelime-defteri.json stays absent"
+    ],
     "judged": null
   },
   {
