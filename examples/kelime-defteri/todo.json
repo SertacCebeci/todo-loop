@@ -139,7 +139,7 @@
     "origin": "spec",
     "source": "spec.md#depolama",
     "rationale": "",
-    "superseded_by": null,
+    "superseded_by": "T-038",
     "blocked": null,
     "verified_by": [],
     "judged": null
@@ -157,7 +157,8 @@
     "passes": false,
     "priority": 50,
     "depends_on": [
-      "T-006"
+      "T-038",
+      "T-009"
     ],
     "tags": [],
     "origin": "spec",
@@ -183,7 +184,9 @@
     "passes": false,
     "priority": 60,
     "depends_on": [
-      "T-006"
+      "T-038",
+      "T-009",
+      "T-015"
     ],
     "tags": [],
     "origin": "spec",
@@ -436,7 +439,10 @@
     "origin": "spec",
     "source": "spec.md#quiz",
     "rationale": "",
-    "superseded_by": null,
+    "superseded_by": [
+      "T-039",
+      "T-040"
+    ],
     "blocked": null,
     "verified_by": [],
     "judged": null
@@ -675,7 +681,12 @@
     "passes": false,
     "priority": 240,
     "depends_on": [
-      "T-002"
+      "T-002",
+      "T-009",
+      "T-012",
+      "T-016",
+      "T-039",
+      "T-024"
     ],
     "tags": [],
     "origin": "spec",
@@ -905,6 +916,79 @@
     "origin": "lens:plan-coverage#Q1",
     "source": ".todo-loop/judgements/PLAN.1.md",
     "rationale": "liste (T-015) and quiz (T-023) have planned empty states, but disa-aktar has none. This proposal uses the same message as liste.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-038",
+    "category": "functional",
+    "area": "data/depo",
+    "description": "The storage module resolves the notebook path to KELIME_DOSYA when it is set, and to ~/.kelime-defteri.json otherwise",
+    "steps": [
+      "Step 1: write a unit test that sets KELIME_DOSYA=/tmp/x.json and checks the resolved path is /tmp/x.json",
+      "Step 2: write a unit test that removes KELIME_DOSYA, patches HOME to a temp folder and checks the path is $HOME/.kelime-defteri.json",
+      "Step 3: run `python3 -m unittest discover -s tests` and check both tests pass"
+    ],
+    "passes": false,
+    "priority": 40,
+    "depends_on": [
+      "T-001"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#depolama",
+    "rationale": "Replaces T-006, which also covered the missing-file case (PLAN.1 plan-atomicity#G1). T-015 and T-023 check that case.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-039",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "`kelime quiz --adet N` asks the meaning of N random words, reads answers from stdin and prints `Skor: x/N`",
+    "steps": [
+      "Step 1: add five words",
+      "Step 2: run `printf \"a\\nb\\nc\\n\" | ./kelime quiz --adet 3`",
+      "Step 3: check three different words were asked",
+      "Step 4: check the last line is `Skor: x/3` with the right x"
+    ],
+    "passes": false,
+    "priority": 160,
+    "depends_on": [
+      "T-009"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#quiz",
+    "rationale": "Replaces T-018 without its default-N step (PLAN.1 plan-atomicity#G1 note).",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-040",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "`kelime quiz` without `--adet` asks 5 questions",
+    "steps": [
+      "Step 1: add seven words",
+      "Step 2: pipe seven answers into `./kelime quiz`",
+      "Step 3: check exactly five questions were asked and the score line is `Skor: x/5`"
+    ],
+    "passes": false,
+    "priority": 165,
+    "depends_on": [
+      "T-039"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#quiz",
+    "rationale": "Split out of T-018 (PLAN.1 plan-atomicity#G1 note).",
     "superseded_by": null,
     "blocked": null,
     "verified_by": [],
