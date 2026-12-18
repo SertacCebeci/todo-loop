@@ -190,6 +190,26 @@ class CriteriaTests(EngineTest):
         config.write_text(json.dumps(data))
         self.assertNotIn("maintainability", {c["id"] for c in self.project.active_criteria()})
 
+    def test_minimal_criterion_without_frontmatter(self):
+        self.write_criterion("Done Means.md", "# Done means tested\n\n## Gates\n\n- Every command has a test\n"
+                                              "- [G3] README updated\n- Lint is clean\n\n## Questions\n\n"
+                                              "- (could) Is it fast?\n")
+        criterion = self.project.all_criteria()["done-means"]
+        self.assertEqual(criterion["title"], "Done means tested")
+        self.assertEqual((criterion["origin"], criterion["status"], criterion["version"]), ("user", "active", 1))
+        self.assertEqual([g["id"] for g in criterion["gates"]], ["G1", "G3", "G2"])
+        self.assertEqual(criterion["questions"][0]["severity"], "could")
+        self.assertEqual(self.project.all_criteria()["core-intent"]["origin"], "default")
+
+    def test_edit_without_version_bump_still_makes_items_stale(self):
+        path = self.write_criterion("tone.md", "## Questions\n- Friendly?\n")
+        self.add(item("a"))
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        self.judge("T-001", all_yes(self.project, "T-001"))
+        self.assertFalse(self.project.classify(self.project.load_items())["stale"])
+        path.write_text("## Questions\n- Friendly and short?\n")
+        self.assertTrue(self.project.classify(self.project.load_items())["stale"])
+
     def test_bad_criterion_is_reported(self):
         self.write_criterion("bad.md", "---\nid: bad\ntitle: Bad\norigin: robot\nstatus: active\nversion: 1\n---\n"
                                        "## Questions\n- [Q1] (must) wrong place\n")

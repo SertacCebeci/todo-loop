@@ -184,27 +184,36 @@ def split_frontmatter(text):
 # ---------------------------------------------------------------------------
 
 QUESTION_RE = re.compile(
-    r"^\s*[-*]\s+\[(?P<qid>[GQ]\d+)\]\s*(?:\((?P<sev>must|should|could)\)\s*)?(?P<text>.+?)\s*$"
+    r"^\s*[-*]\s+(?:\[(?P<qid>[GQ]\d+)\]\s*)?(?:\((?P<sev>must|should|could)\)\s*)?(?P<text>\S.*?)\s*$"
 )
 SCOPE_KEYS = ("categories", "areas", "tags", "phases")
 
 
-def parse_criterion(path, text=None):
+def parse_criterion(path, text=None, default_origin="user"):
+    """Parse a criterion file. Only the Gates/Questions lists are required.
+
+    Missing frontmatter keys get defaults: id from the file name, title from the
+    first '# ' heading, origin from the folder (default or user), status active,
+    version 1. Entries without [G1]/[Q1] ids are numbered in order.
+    """
     path = Path(path)
     text = path.read_text(encoding="utf-8") if text is None else text
     meta, body = split_frontmatter(text)
-    if meta is None:
-        raise TodoError("%s: no frontmatter" % path)
+    meta = meta or {}
     errors = []
-    for key in ("id", "title", "origin", "status", "version"):
-        if key not in meta or meta[key] in ("", None):
-            errors.append("missing '%s'" % key)
-    if meta.get("origin") not in (None, "default", "user", "agent"):
+    heading = re.search(r"^#\s+(.+?)\s*$", body, re.M)
+    cid = str(meta.get("id") or re.sub(r"[^a-z0-9]+", "-", path.stem.lower()).strip("-"))
+    title = meta.get("title") or (heading.group(1) if heading else cid)
+    origin = meta.get("origin") or default_origin
+    status = meta.get("status") or "active"
+    version = meta.get("version", 1)
+    if origin not in ("default", "user", "agent"):
         errors.append("origin must be default, user or agent")
-    if meta.get("status") not in (None, "active", "proposed", "retired"):
+    if status not in ("active", "proposed", "retired"):
         errors.append("status must be active, proposed or retired")
-    if "version" in meta and (not isinstance(meta["version"], int) or meta["version"] < 1):
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         errors.append("version must be an integer >= 1")
+        version = 1
     scope = meta.get("scope") or {}
     if not isinstance(scope, dict):
         errors.append("scope must be a mapping")
@@ -213,16 +222,16 @@ def parse_criterion(path, text=None):
         if key not in SCOPE_KEYS:
             errors.append("unknown scope key '%s'" % key)
         elif not isinstance(value, list):
-            errors.append("scope.%s must be a list" % key)
+            errors.append("scope.%s must be a list, like [a, b]" % key)
     for phase in scope.get("phases") or []:
         if phase not in PHASES:
             errors.append("unknown phase '%s'" % phase)
 
     gates, questions, section = [], [], None
     for line in body.splitlines():
-        heading = re.match(r"^##\s+(.+?)\s*$", line)
-        if heading:
-            name = heading.group(1).strip().lower()
+        title_match = re.match(r"^##\s+(.+?)\s*$", line)
+        if title_match:
+            name = title_match.group(1).strip().lower()
             section = name if name in ("gates", "questions") else None
             continue
         match = QUESTION_RE.match(line)
@@ -230,32 +239,46 @@ def parse_criterion(path, text=None):
             continue
         qid, sev, qtext = match.group("qid"), match.group("sev"), match.group("text")
         if section == "gates":
-            if not qid.startswith("G"):
+            if qid and not qid.startswith("G"):
                 errors.append("%s is under Gates; gate ids start with G" % qid)
             if sev not in (None, "must"):
-                errors.append("%s: gates are always 'must'" % qid)
+                errors.append("%s: gates are always 'must'" % (qid or qtext[:30]))
             gates.append({"id": qid, "severity": "must", "text": qtext})
         else:
-            if not qid.startswith("Q"):
+            if qid and not qid.startswith("Q"):
                 errors.append("%s is under Questions; question ids start with Q" % qid)
             if sev == "must":
-                errors.append("%s: a 'must' question belongs under Gates" % qid)
+                errors.append("%s: a 'must' question belongs under Gates" % (qid or qtext[:30]))
             questions.append({"id": qid, "severity": sev or "should", "text": qtext})
+    for prefix, entries in (("G", gates), ("Q", questions)):
+        used = {e["id"] for e in entries if e["id"]}
+        number = 0
+        for entry in entries:
+            if not entry["id"]:
+                number += 1
+                while "%s%d" % (prefix, number) in used:
+                    number += 1
+                entry["id"] = "%s%d" % (prefix, number)
+                used.add(entry["id"])
     ids = [q["id"] for q in gates + questions]
     duplicates = sorted({x for x in ids if ids.count(x) > 1})
     if duplicates:
         errors.append("duplicate question ids: %s" % ", ".join(duplicates))
     if not ids:
-        errors.append("no gates or questions")
+        errors.append("no entries under '## Gates' or '## Questions'")
     if errors:
         raise TodoError("%s: %s" % (path, "; ".join(errors)))
+    scope = {k: list(scope.get(k) or []) for k in SCOPE_KEYS}
+    digest = hashlib.sha1(json.dumps([scope, gates, questions], sort_keys=True).encode()).hexdigest()[:8]
     return {
-        "id": str(meta["id"]),
-        "title": meta["title"],
-        "scope": {k: list(scope.get(k) or []) for k in SCOPE_KEYS},
-        "origin": meta["origin"],
-        "status": meta["status"],
-        "version": meta["version"],
+        "id": cid,
+        "title": title,
+        "scope": scope,
+        "origin": origin,
+        "status": status,
+        "version": version,
+        "explicit_version": "version" in meta,
+        "revision": "%d:%s" % (version, digest),
         "source": meta.get("source") or "",
         "path": str(path),
         "gates": gates,
@@ -514,10 +537,12 @@ class Project:
         """Every criterion file, later layers override earlier ones by id."""
         if self._criteria is None:
             merged = {}
+            defaults = self.resolve(self.config["defaults_dir"])
             for directory in self.criteria_dirs():
                 layer = {}
+                default_origin = "default" if directory == defaults else "user"
                 for path in criterion_files(directory):
-                    criterion = parse_criterion(path)
+                    criterion = parse_criterion(path, default_origin=default_origin)
                     if criterion["id"] in layer:
                         raise TodoError("criterion id %s is defined twice in %s" % (criterion["id"], directory))
                     layer[criterion["id"]] = criterion
@@ -540,7 +565,7 @@ class Project:
 
     def fingerprint(self, phase=None):
         pairs = sorted(
-            "%s@%s" % (c["id"], c["version"])
+            "%s@%s" % (c["id"], c["revision"])
             for c in self.active_criteria()
             if phase is None or phase in (c["scope"]["phases"] or ["work"])
         )
@@ -572,7 +597,13 @@ class Project:
             return False
         recorded = judged.get("criteria") or {}
         for criterion in self.criteria_for(item["id"], items):
-            if criterion["id"] not in recorded or recorded[criterion["id"]] < criterion["version"]:
+            seen = recorded.get(criterion["id"])
+            if seen is None:
+                return True
+            if isinstance(seen, int) and not isinstance(seen, bool):
+                if seen < criterion["version"]:
+                    return True
+            elif seen != criterion["revision"]:
                 return True
         return False
 
@@ -834,7 +865,7 @@ def record_judgement(project, target, verdict, dry_run=False):
             new["source"] = project.rel(report_path)
     record = {
         "verdict": verdict_name,
-        "criteria": {c["id"]: c["version"] for c in criteria},
+        "criteria": {c["id"]: c["revision"] for c in criteria},
         "round": round_no,
         "at": now_iso(),
         "file": project.rel(report_path),
@@ -1032,7 +1063,7 @@ def criteria_history_errors(project, base, staged):
                 continue
             if old["origin"] != new["origin"]:
                 errors.append("%s: origin changed from %s to %s" % (name, old["origin"], new["origin"]))
-            if new["version"] <= old["version"]:
+            if new["explicit_version"] and new["version"] <= old["version"]:
                 errors.append("%s: content changed but version stayed %s" % (name, new["version"]))
     return errors
 
@@ -1089,6 +1120,12 @@ def cmd_init(project, args):
         print("created %s" % project.rel(path))
     if not created:
         print("nothing to do: already initialized")
+    project._criteria = None
+    try:
+        criteria = project.all_criteria()
+        print("criteria: %d loaded from %s" % (len(criteria), ", ".join(project.rel(d) for d in project.criteria_dirs())))
+    except TodoError as exc:
+        print("warning: fix this criterion before you start: %s" % exc)
     print("next: %s" % project.next_action()["action"])
 
 
