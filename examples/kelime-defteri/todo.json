@@ -1,1 +1,689 @@
-[]
+[
+  {
+    "id": "T-001",
+    "category": "infra",
+    "area": "core/tests",
+    "description": "`python3 -m unittest discover -s tests` runs from the project root and passes, using a temporary KELIME_DOSYA",
+    "steps": [
+      "Step 1: cd examples/kelime-defteri",
+      "Step 2: run `python3 -m unittest discover -s tests -v`",
+      "Step 3: check exit code 0 and at least one test ran",
+      "Step 4: check ~/.kelime-defteri.json was not created or changed by the tests"
+    ],
+    "passes": false,
+    "priority": 10,
+    "depends_on": [],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#teknoloji",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-002",
+    "category": "functional",
+    "area": "cli",
+    "description": "`./kelime --help` lists the commands ekle, liste, sil, quiz and disa-aktar with Turkish descriptions",
+    "steps": [
+      "Step 1: run `./kelime --help`",
+      "Step 2: check exit code 0",
+      "Step 3: check all five command names appear",
+      "Step 4: check each has a Turkish one-line description"
+    ],
+    "passes": false,
+    "priority": 20,
+    "depends_on": [
+      "T-001"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#komutlar",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-003",
+    "category": "functional",
+    "area": "cli",
+    "description": "`python3 -m kelime` is a second entry point with the same behavior as `./kelime`",
+    "steps": [
+      "Step 1: run `python3 -m kelime --help` from the project root",
+      "Step 2: check the output equals `./kelime --help`"
+    ],
+    "passes": false,
+    "priority": 25,
+    "depends_on": [
+      "T-002"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#teknoloji",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-004",
+    "category": "functional",
+    "area": "cli",
+    "description": "Wrong usage (unknown command or missing argument) exits with code 2 and prints a Turkish usage message to stderr",
+    "steps": [
+      "Step 1: run `./kelime uc 2>err.txt; echo $?`",
+      "Step 2: check exit code 2 and that stdout is empty",
+      "Step 3: check err.txt has a Turkish usage message",
+      "Step 4: run `./kelime ekle elma` (missing meaning) and check exit code 2"
+    ],
+    "passes": false,
+    "priority": 30,
+    "depends_on": [
+      "T-002"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#komutlar",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-005",
+    "category": "functional",
+    "area": "cli",
+    "description": "Every command's own `--help` shows a Turkish description of its arguments",
+    "steps": [
+      "Step 1: run `./kelime ekle --help`, `liste --help`, `sil --help`, `quiz --help`, `disa-aktar --help`",
+      "Step 2: check each exits 0",
+      "Step 3: check each describes its arguments and options in Turkish"
+    ],
+    "passes": false,
+    "priority": 35,
+    "depends_on": [
+      "T-002"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#komutlar",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-006",
+    "category": "functional",
+    "area": "data/depo",
+    "description": "The notebook file is KELIME_DOSYA when set, ~/.kelime-defteri.json otherwise, and a missing file means an empty notebook",
+    "steps": [
+      "Step 1: set KELIME_DOSYA=/tmp/kd-test.json and make sure it does not exist",
+      "Step 2: run `./kelime liste` and check it does not crash",
+      "Step 3: run `./kelime ekle elma apple` and check /tmp/kd-test.json now exists",
+      "Step 4: unset KELIME_DOSYA, run a unit test that patches HOME and check the default path is $HOME/.kelime-defteri.json"
+    ],
+    "passes": false,
+    "priority": 40,
+    "depends_on": [
+      "T-001"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#depolama",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-007",
+    "category": "functional",
+    "area": "data/depo",
+    "description": "Saving writes a temporary file in the same folder and renames it over the notebook file",
+    "steps": [
+      "Step 1: read the save function and check it writes to a temp file in the same directory, then calls os.replace",
+      "Step 2: add two words and check the notebook file is valid JSON",
+      "Step 3: check no temp files are left in the folder"
+    ],
+    "passes": false,
+    "priority": 50,
+    "depends_on": [
+      "T-006"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#depolama",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-008",
+    "category": "functional",
+    "area": "data/depo",
+    "description": "A corrupt notebook file gives `Defter dosyası okunamadı: <yol>`, exit code 1, and the file is left unchanged",
+    "steps": [
+      "Step 1: write `{bozuk` to $KELIME_DOSYA and note its checksum",
+      "Step 2: run `./kelime liste`",
+      "Step 3: check exit code 1 and the exact message on stderr",
+      "Step 4: run `./kelime ekle a b` and check exit 1 too",
+      "Step 5: check the file checksum is unchanged"
+    ],
+    "passes": false,
+    "priority": 60,
+    "depends_on": [
+      "T-006"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#depolama",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-009",
+    "category": "functional",
+    "area": "cli/ekle",
+    "description": "`kelime ekle <kelime> <anlam>` saves the word and prints `Eklendi: <kelime>`",
+    "steps": [
+      "Step 1: with an empty KELIME_DOSYA run `./kelime ekle elma apple`",
+      "Step 2: check stdout is `Eklendi: elma` and exit code 0",
+      "Step 3: check the JSON file holds elma with meaning apple"
+    ],
+    "passes": false,
+    "priority": 70,
+    "depends_on": [
+      "T-006"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#ekle",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-010",
+    "category": "functional",
+    "area": "cli/ekle",
+    "description": "`kelime ekle` with `--ornek \"...\"` saves the example sentence with the word",
+    "steps": [
+      "Step 1: run `./kelime ekle kitap book --ornek \"I read a book.\"`",
+      "Step 2: check exit code 0",
+      "Step 3: check the JSON file holds the example sentence for kitap"
+    ],
+    "passes": false,
+    "priority": 80,
+    "depends_on": [
+      "T-009"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#ekle",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-011",
+    "category": "functional",
+    "area": "cli/ekle",
+    "description": "Adding a word that already exists (case-insensitive, Turkish I/ı and İ/i rules) fails with `Zaten var: <kelime>` and exit code 1",
+    "steps": [
+      "Step 1: run `./kelime ekle ılık lukewarm`",
+      "Step 2: run `./kelime ekle ILIK warm` and check exit 1 and `Zaten var: ILIK` on stderr",
+      "Step 3: run `./kelime ekle istek wish` then `./kelime ekle İSTEK x` and check exit 1",
+      "Step 4: run `./kelime ekle Istek x` and check it is accepted (I lowercases to ı, a different word)",
+      "Step 5: check the file still has one ılık and one istek entry"
+    ],
+    "passes": false,
+    "priority": 90,
+    "depends_on": [
+      "T-009"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#ekle",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-012",
+    "category": "functional",
+    "area": "cli/liste",
+    "description": "`kelime liste` prints the words in Turkish alphabetical order",
+    "steps": [
+      "Step 1: add şeker, ceviz, çilek, sabun, ılık, ıspanak, inek",
+      "Step 2: run `./kelime liste`",
+      "Step 3: check the order is ceviz, çilek, ılık, ıspanak, inek, sabun, şeker"
+    ],
+    "passes": false,
+    "priority": 100,
+    "depends_on": [
+      "T-009"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#liste",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-013",
+    "category": "functional",
+    "area": "cli/liste",
+    "description": "Each `kelime liste` row shows the word, its meaning and its example sentence when there is one",
+    "steps": [
+      "Step 1: add elma apple, and kitap book with --ornek \"I read a book.\"",
+      "Step 2: run `./kelime liste`",
+      "Step 3: check the elma row shows apple and no example",
+      "Step 4: check the kitap row shows book and the example sentence"
+    ],
+    "passes": false,
+    "priority": 110,
+    "depends_on": [
+      "T-010",
+      "T-012"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#liste",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-014",
+    "category": "functional",
+    "area": "cli/liste",
+    "description": "`kelime liste --ara <metin>` shows only words whose word or meaning contains the text, case-insensitively",
+    "steps": [
+      "Step 1: add elma apple, armut pear, kitap book",
+      "Step 2: run `./kelime liste --ara AP` and check only elma is shown",
+      "Step 3: run `./kelime liste --ara kit` and check only kitap is shown",
+      "Step 4: run `./kelime liste --ara zzz` and check nothing is listed and exit code is 0"
+    ],
+    "passes": false,
+    "priority": 120,
+    "depends_on": [
+      "T-012"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#liste",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-015",
+    "category": "functional",
+    "area": "cli/liste",
+    "description": "`kelime liste` on an empty notebook prints `Defter boş.` and exits 0",
+    "steps": [
+      "Step 1: point KELIME_DOSYA to a missing file",
+      "Step 2: run `./kelime liste`",
+      "Step 3: check stdout is `Defter boş.` and exit code 0"
+    ],
+    "passes": false,
+    "priority": 130,
+    "depends_on": [
+      "T-006"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#liste",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-016",
+    "category": "functional",
+    "area": "cli/sil",
+    "description": "`kelime sil <kelime>` removes the word and prints `Silindi: <kelime>`",
+    "steps": [
+      "Step 1: add elma apple",
+      "Step 2: run `./kelime sil elma`",
+      "Step 3: check stdout `Silindi: elma` and exit 0",
+      "Step 4: check the JSON file no longer holds elma"
+    ],
+    "passes": false,
+    "priority": 140,
+    "depends_on": [
+      "T-009"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#sil",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-017",
+    "category": "functional",
+    "area": "cli/sil",
+    "description": "`kelime sil` for a missing word prints `Bulunamadı: <kelime>` to stderr and exits 1",
+    "steps": [
+      "Step 1: run `./kelime sil yok`",
+      "Step 2: check exit code 1 and `Bulunamadı: yok` on stderr"
+    ],
+    "passes": false,
+    "priority": 150,
+    "depends_on": [
+      "T-006"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#sil",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-018",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "`kelime quiz --adet N` asks the meaning of N random words, reads answers from stdin and prints `Skor: x/N`",
+    "steps": [
+      "Step 1: add five words",
+      "Step 2: run `printf 'a\\nb\\nc\\n' | ./kelime quiz --adet 3`",
+      "Step 3: check three different words were asked",
+      "Step 4: check the last line is `Skor: x/3` with the right x",
+      "Step 5: run `./kelime quiz` with five answers and check the default asks 5"
+    ],
+    "passes": false,
+    "priority": 160,
+    "depends_on": [
+      "T-009"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#quiz",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-019",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "Quiz answers count as correct after trimming spaces and ignoring letter case",
+    "steps": [
+      "Step 1: add only elma apple",
+      "Step 2: run `printf '  APPLE \\n' | ./kelime quiz --adet 1`",
+      "Step 3: check `Skor: 1/1`"
+    ],
+    "passes": false,
+    "priority": 170,
+    "depends_on": [
+      "T-018"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#quiz",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-020",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "The quiz stores a correct and a wrong count for each asked word in the notebook file",
+    "steps": [
+      "Step 1: add only elma apple",
+      "Step 2: answer correctly twice and wrongly once in three quiz runs",
+      "Step 3: check the JSON file holds 2 correct and 1 wrong for elma"
+    ],
+    "passes": false,
+    "priority": 180,
+    "depends_on": [
+      "T-018"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#quiz",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-021",
+    "category": "functional",
+    "area": "cli/liste",
+    "description": "`kelime liste` shows the quiz statistics of each word as `✓<doğru> ✗<yanlış>`",
+    "steps": [
+      "Step 1: give elma 2 correct and 1 wrong answer with the quiz",
+      "Step 2: run `./kelime liste`",
+      "Step 3: check the elma row contains `✓2 ✗1`"
+    ],
+    "passes": false,
+    "priority": 185,
+    "depends_on": [
+      "T-013",
+      "T-020"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#liste",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-022",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "When N is larger than the number of words, the quiz asks each word exactly once",
+    "steps": [
+      "Step 1: add two words",
+      "Step 2: run the quiz with `--adet 10` and enough answers",
+      "Step 3: check exactly two questions were asked, each word once, and `Skor: x/2`"
+    ],
+    "passes": false,
+    "priority": 190,
+    "depends_on": [
+      "T-018"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#quiz",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-023",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "`kelime quiz` on an empty notebook prints `Önce kelime ekle.` and exits 1",
+    "steps": [
+      "Step 1: point KELIME_DOSYA to a missing file",
+      "Step 2: run `./kelime quiz`",
+      "Step 3: check exit code 1 and the message"
+    ],
+    "passes": false,
+    "priority": 195,
+    "depends_on": [
+      "T-006"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#quiz",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-024",
+    "category": "functional",
+    "area": "ui/disa-aktar",
+    "description": "`kelime disa-aktar defter.html` writes a self-contained HTML page with a table of word, meaning, example and statistics",
+    "steps": [
+      "Step 1: add three words, one with an example",
+      "Step 2: run `./kelime disa-aktar /tmp/defter.html` and check exit 0",
+      "Step 3: open the file in a browser and check the table has three rows with all four columns",
+      "Step 4: check the HTML has no http:// or https:// references (no external resources)"
+    ],
+    "passes": false,
+    "priority": 200,
+    "depends_on": [
+      "T-009"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#disa-aktar",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-025",
+    "category": "functional",
+    "area": "ui/disa-aktar",
+    "description": "The exported page shows user text literally: HTML in words, meanings or examples is escaped",
+    "steps": [
+      "Step 1: add `<b>kalın</b>` with meaning `<script>alert(1)</script>`",
+      "Step 2: export and open the page in a browser",
+      "Step 3: check the cells show the tags as plain text and no alert opens"
+    ],
+    "passes": false,
+    "priority": 210,
+    "depends_on": [
+      "T-024"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#disa-aktar",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-026",
+    "category": "functional",
+    "area": "ui/disa-aktar",
+    "description": "The search box on the exported page hides rows that do not match while the user types",
+    "steps": [
+      "Step 1: export a notebook with elma apple, armut pear, kitap book",
+      "Step 2: open it in a browser and type `ar` in the search box",
+      "Step 3: check only armut is visible",
+      "Step 4: clear the box and check all three rows are visible again"
+    ],
+    "passes": false,
+    "priority": 220,
+    "depends_on": [
+      "T-024"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#disa-aktar",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-027",
+    "category": "style",
+    "area": "ui/disa-aktar",
+    "description": "The exported page is readable at 375px and 1280px width",
+    "steps": [
+      "Step 1: export a notebook with a long example sentence",
+      "Step 2: open it at 375px width, take a screenshot, check nothing overflows horizontally and text is readable",
+      "Step 3: open it at 1280px width, take a screenshot, check the table uses the width well"
+    ],
+    "passes": false,
+    "priority": 230,
+    "depends_on": [
+      "T-024"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#disa-aktar",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-028",
+    "category": "docs",
+    "area": "docs",
+    "description": "README explains setup, gives one example per command and describes KELIME_DOSYA",
+    "steps": [
+      "Step 1: read README.md",
+      "Step 2: check it has a setup section",
+      "Step 3: check each of the five commands has a runnable example",
+      "Step 4: run two of the examples and check they work as written",
+      "Step 5: check KELIME_DOSYA is explained"
+    ],
+    "passes": false,
+    "priority": 240,
+    "depends_on": [
+      "T-002"
+    ],
+    "tags": [],
+    "origin": "spec",
+    "source": "spec.md#belgeler",
+    "rationale": "",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  }
+]
