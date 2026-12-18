@@ -64,7 +64,20 @@
       "tests/test_cli_help.py (TopLevelHelpTests, 3 tests); full suite 7 tests OK",
       "regression: T-001 steps re-run, suite passes and ~/.kelime-defteri.json stays absent"
     ],
-    "judged": null
+    "judged": {
+      "verdict": "gap",
+      "criteria": {
+        "cli-contract": "2:79014751",
+        "core-correctness": "2:77799ea9",
+        "core-intent": "2:418c6fd6",
+        "edge-cases": "2:b8e7f1f6",
+        "maintainability": "1:b09992cd",
+        "security": "1:fe607977"
+      },
+      "round": 0,
+      "at": "2026-12-18T10:56:17+00:00",
+      "file": ".todo-loop/judgements/T-002.1.md"
+    }
   },
   {
     "id": "T-003",
@@ -1142,6 +1155,31 @@
     "origin": "lens:plan-coverage#Q5",
     "source": ".todo-loop/judgements/PLAN.2.md",
     "rationale": "spec Komutlar: 'Tüm mesajlar Türkçe'. T-039 and T-040 check which words are asked and the `Skor:` line, but no item checks the language of the question prompt or the per-answer feedback.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-046",
+    "category": "functional",
+    "area": "cli",
+    "description": "`./kelime --help` names the notebook file: it says the default is ~/.kelime-defteri.json and that KELIME_DOSYA picks another file, in Turkish",
+    "steps": [
+      "Step 1: run `./kelime --help`",
+      "Step 2: check exit code 0",
+      "Step 3: check the output contains `~/.kelime-defteri.json` and `KELIME_DOSYA`",
+      "Step 4: check the sentence around them is Turkish"
+    ],
+    "passes": false,
+    "priority": 21,
+    "depends_on": [
+      "T-002"
+    ],
+    "tags": [],
+    "origin": "lens:core-intent#Q4",
+    "source": ".todo-loop/judgements/T-002.1.md",
+    "rationale": "The current help does not say where words are stored. A new user who runs only --help cannot find the notebook or redirect it. The README (T-028) covers this, but the help is the first thing a CLI user reads.",
     "superseded_by": null,
     "blocked": null,
     "verified_by": [],
