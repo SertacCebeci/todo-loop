@@ -86,7 +86,7 @@ Frontmatter and headings are optional. These rules fill the gaps:
 
 | origin | Who writes it | Who may change it |
 |---|---|---|
-| `default` | the skill | nobody in the project; override it with `criterion-override` |
+| `default` | copied in by `init` | the project: edit it like any criterion, with a version bump and a changelog line |
 | `user` | the user, or the agent on the user's words | only the user (the agent edits it only on the user's request) |
 | `agent` | the agent, from judge findings | the agent, with a changelog line and a version bump |
 

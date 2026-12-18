@@ -1,7 +1,8 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python3 .claude/skills/todo-loop/scripts/todo.py:*)",
+      "Bash(python3 .claude/skills/todo-loop/scaffold/todo.py:*)",
+      "Bash(python3 .todo-loop/todo.py:*)",
       "Bash(python3 -m unittest:*)",
       "Bash(git status:*)",
       "Bash(git log:*)",

@@ -4,6 +4,10 @@
 Manages an append-only todo.json, loads satisfaction criteria from Markdown
 files, records judge verdicts, and tells the agent what to do next.
 
+This file lives in a project's .todo-loop/ folder, next to everything else the
+loop uses (prompts, templates, criteria). `init` copies the folder this file is
+in into a new project. After that the project depends on nothing outside itself.
+
 Python 3.9+, standard library only. Run `todo.py -h` for the command list.
 """
 
@@ -14,12 +18,16 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
+ENGINE_DIR = Path(__file__).resolve().parent
 STATE_DIRNAME = ".todo-loop"
+# Copied by `init`; replaced by `upgrade`. Never: criteria/, config.json, project data.
+UPGRADABLE = ("todo.py", "LOOP.md", "prompts", "docs", "templates")
+SKIP_COPY = ("__pycache__", ".DS_Store")
 PHASES = ("plan", "work", "round")
 ANSWERS = ("yes", "no", "n/a")
 VERDICTS = ("satisfied", "gap", "fail", "blocked")
@@ -33,15 +41,11 @@ ENGINE_FIELDS = (
 ENGINE_MUTABLE = ("passes", "priority", "depends_on", "superseded_by", "blocked", "verified_by", "judged")
 
 DEFAULT_CONFIG = {
-    "spec": "app_spec.txt",
+    "spec": "spec.md",
     "todo_file": "todo.json",
     "progress_file": "todo-progress.md",
-    "template": "${skill}/templates/todo",
+    "template": ".todo-loop/templates/todo",
     "criteria_dir": ".todo-loop/criteria",
-    "criteria_dirs": [],
-    "inherit_defaults": True,
-    "defaults_dir": "${skill}/defaults/criteria",
-    "disable": [],
     "judge": {"batch_size": 1, "max_new_items": 3},
     "evolve": {"agent_criteria": "auto", "max_new_criteria_per_round": 2},
     "loop": {
@@ -430,9 +434,20 @@ class Project:
 
     # paths ---------------------------------------------------------------
     def resolve(self, raw):
-        expanded = str(raw).replace("${skill}", str(SKILL_DIR))
-        path = Path(os.path.expanduser(expanded))
+        path = Path(os.path.expanduser(str(raw)))
         return path if path.is_absolute() else self.root / path
+
+    @property
+    def engine_command(self):
+        """How to run this project's engine from the project root."""
+        return "python3 %s" % self.rel(self.state_dir / "todo.py")
+
+    def prompt_text(self, *parts):
+        path = self.state_dir.joinpath("prompts", *parts)
+        if not path.exists():
+            raise TodoError("missing %s: copy it from the todo-loop scaffold or run `upgrade`"
+                            % self.rel(path))
+        return path.read_text(encoding="utf-8")
 
     @property
     def todo_path(self):
@@ -563,47 +578,33 @@ class Project:
         write_json(self.state_path, state)
 
     # criteria ------------------------------------------------------------
-    def criteria_dirs(self):
-        dirs = []
-        if self.config.get("inherit_defaults", True):
-            dirs.append(self.resolve(self.config["defaults_dir"]))
-        dirs += [self.resolve(d) for d in self.config.get("criteria_dirs") or []]
-        dirs.append(self.project_criteria_dir)
-        return dirs
-
     @property
-    def project_criteria_dir(self):
-        """The project's own criteria: loaded last (wins by id) and where new criteria are written."""
+    def criteria_dir(self):
+        """The project's criteria folder: the only place criteria are read from and written to."""
         return self.resolve(self.config["criteria_dir"])
 
     def all_criteria(self):
-        """Every criterion file, later layers override earlier ones by id."""
+        """Every criterion file in the criteria folder, by id."""
         if self._criteria is None:
-            merged, self.criteria_errors = {}, []
-            defaults = self.resolve(self.config["defaults_dir"])
-            for directory in self.criteria_dirs():
-                layer = {}
-                is_default = directory == defaults
-                for path in criterion_files(directory):
-                    folder = path.parent.relative_to(directory).as_posix()
-                    try:
-                        criterion = parse_criterion(path, default_origin="default" if is_default else "user",
-                                                    folder_area=None if is_default or folder == "." else folder)
-                    except TodoError as exc:
-                        self.criteria_errors.append("skipped %s" % exc)
-                        continue
-                    if criterion["id"] in layer:
-                        self.criteria_errors.append("skipped %s: id %s is already used by %s" % (
-                            path, criterion["id"], layer[criterion["id"]]["path"]))
-                        continue
-                    layer[criterion["id"]] = criterion
-                merged.update(layer)
-            self._criteria = merged
+            found, self.criteria_errors = {}, []
+            directory = self.criteria_dir
+            for path in criterion_files(directory):
+                folder = path.parent.relative_to(directory).as_posix()
+                try:
+                    criterion = parse_criterion(path, folder_area=None if folder == "." else folder)
+                except TodoError as exc:
+                    self.criteria_errors.append("skipped %s" % exc)
+                    continue
+                if criterion["id"] in found:
+                    self.criteria_errors.append("skipped %s: id %s is already used by %s" % (
+                        self.rel(path), criterion["id"], self.rel(found[criterion["id"]]["path"])))
+                    continue
+                found[criterion["id"]] = criterion
+            self._criteria = found
         return self._criteria
 
     def active_criteria(self):
-        disabled = set(self.config.get("disable") or [])
-        return [c for c in self.all_criteria().values() if c["status"] == "active" and c["id"] not in disabled]
+        return [c for c in self.all_criteria().values() if c["status"] == "active"]
 
     def criteria_for(self, target, items=None):
         if target == "PLAN":
@@ -615,10 +616,9 @@ class Project:
         return [c for c in self.active_criteria() if criterion_applies(c, phase, item)]
 
     def unplanned_criteria(self, state):
-        """User and agent criteria that the plan has not taken into account yet."""
+        """Criteria added or changed after the plan was judged."""
         planned = state.get("planned_criteria") or {}
-        return [c for c in self.active_criteria()
-                if c["origin"] != "default" and planned.get(c["id"]) != c["revision"]]
+        return [c for c in self.active_criteria() if planned.get(c["id"]) != c["revision"]]
 
     def fingerprint(self, phase=None):
         pairs = sorted(
@@ -979,8 +979,7 @@ def record_judgement(project, target, verdict, dry_run=False):
         unaddressed = sorted("%s#%s" % (c["id"], g["id"]) for c in criteria for g in c["gates"]
                              if answers.get(c["id"], {}).get(g["id"], {}).get("answer") == "no"
                              and "%s#%s" % (c["id"], g["id"]) not in covered)
-        state["planned_criteria"] = {c["id"]: c["revision"] for c in project.active_criteria()
-                                     if c["origin"] != "default"}
+        state["planned_criteria"] = {c["id"]: c["revision"] for c in project.active_criteria()}
         state["plan"] = dict(record, runs=previous.get("runs", 0) + 1, todo_hash=items_hash(items),
                              unaddressed=unaddressed,
                              confirmed=previous.get("confirmed", False) if verdict_name != "fail" else False)
@@ -1093,70 +1092,59 @@ def verdict_skeleton(target, criteria):
     return "\n".join(lines)
 
 
+SLOT_RE = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
+
+
+def render_template(text, values, name):
+    """Fill {{slot}} placeholders. An unknown slot is an error, so a typo in a prompt is caught.
+    HTML comments in the template are notes for the people who edit it; they are removed."""
+    text = re.sub(r"<!--.*?-->[ \t]*\n?", "", text, flags=re.S)
+    unknown = sorted({m.group(1) for m in SLOT_RE.finditer(text)} - set(values))
+    if unknown:
+        raise TodoError("%s: unknown slot(s) %s; known: %s" % (
+            name, ", ".join("{{%s}}" % u for u in unknown), ", ".join(sorted(values))))
+    return SLOT_RE.sub(lambda m: str(values[m.group(1)]), text)
+
+
 def judge_prompt(project, target):
+    """The judge brief: prompts/brief/judge.md with the target part from item.md, plan.md or round.md."""
     items = project.load_items()
+    state = project.load_state()
     criteria = project.criteria_for(target, items)
-    inbox = project.rel(project.judgements_dir / "inbox" / ("%s.json" % target))
-    engine = 'python3 "%s" --root "%s"' % (Path(__file__).resolve(), project.root)
-    spec = project.config["spec"]
-    progress = project.config["progress_file"]
-    lines = ["You are the todo-loop judge. You are independent of the agent that did the work.",
-             "Do not trust claims. Check everything yourself: read the code, run the commands, look at the screen.",
-             "Do not change project files. The only file you write is the verdict file.", "",
-             "Project root: `%s`. Spec: `%s`. Session notes and user requests: `%s`." % (project.root, spec, progress),
-             "Engine, for reading only: `%s <command>`. Useful commands: `status`, `list`, `show <id>`." % engine,
-             ""]
+    cap = project.config["judge"]["max_new_items"]
+    values = {
+        "root": str(project.root),
+        "spec": project.config["spec"],
+        "progress_file": project.config["progress_file"],
+        "todo_file": project.rel(project.todo_path),
+        "engine": project.engine_command,
+        "inbox": project.rel(project.judgements_dir / "inbox" / ("%s.json" % target)),
+        "max_new_items": cap,
+        "round": len(state["rounds"]) + 1,
+        "id": target,
+        "item_json": "",
+    }
     if target == "PLAN":
-        lines += ["## Target: the plan", "",
-                  "Judge the plan in `%s` against the spec. Read the whole spec and the whole todo file." %
-                  project.rel(project.todo_path), ""]
+        part, values["proposal_limit"] = "plan.md", "Propose every missing item. Put the most valuable first."
     elif target == "ROUND":
-        lines += ["## Target: the whole product", "",
-                  "All active items pass. Judge the product as a user would, from a clean start.",
-                  "Read the spec first. Then use the product. Look at the todo file only to avoid duplicate proposals.",
-                  ""]
+        part, values["proposal_limit"] = "round.md", "Propose every missing item. Put the most valuable first."
     else:
+        part = "item.md"
+        values["proposal_limit"] = "Propose at most %d items. Put the most valuable first." % cap
         item = project.find(items, target)
         shown = {k: v for k, v in item.items() if v not in (None, "", [], {}) and k != "judged"}
-        lines += ["## Target: item %s" % target, "", "```json",
-                  json.dumps(shown, indent=2, ensure_ascii=False), "```", "",
-                  "Its code commits: `git log --grep '^%s:'`. Run every step yourself." % target,
-                  "Check the spec section in `source` too: the item must meet the spec, not only its steps.", ""]
+        values["item_json"] = json.dumps(shown, indent=2, ensure_ascii=False)
     earlier = previous_judgements(project, target)
-    if earlier:
-        lines += ["Earlier judgements of this target (read them; check that their findings are fixed):"]
-        lines += ["- `%s`: %s%s" % (e["file"], e["verdict"], "; no: " + ", ".join(e["no"]) if e.get("no") else "")
-                  for e in earlier[-3:]]
-        lines.append("")
-    lines += ["## Criteria", "",
-              "Answer every gate and every question. `no` on a gate fails the target. "
-              "`no` on a should-question is a gap: propose an item that closes it. "
-              "Use `n/a` only when the question cannot apply, and say why in evidence. "
-              "Evidence is concrete: a command and its output, file:line, or a screenshot path.", ""]
-    for criterion in criteria:
-        lines += ["### %s@%s — %s" % (criterion["id"], criterion["version"], criterion["title"]), "",
-                  criterion_brief(criterion), ""]
-    cap = project.config["judge"]["max_new_items"]
-    lines += ["## Rules for proposed items", "",
-              "- One observable behavior per item, with steps that check it.",
-              "- Set origin to lens:<criterion-id>#<question-id>.",
-              "- Set depends_on when the item cannot be checked before another item."
-              " Leave out priority: the engine queues the item after the target and after its dependencies."
-              " Set priority (see `list`) only to run it earlier.",
-              "- Do not propose work that an existing item already covers. Read the todo file first.",
-              "- If an open item already covers a gap, still answer `no`, name that item id in the evidence,"
-              " and do not propose a duplicate. The engine then counts the `no` as covered, not as a new gap.",
-              "- A failed gate is fixed in the target itself. Propose items for gaps, not for failed gates%s." %
-              ("" if target not in SPECIAL_TARGETS else ", unless the gap is missing work"),
-              "- Propose at most %d items. Put the most valuable first." % cap if target not in SPECIAL_TARGETS
-              else "- Propose every missing item. Put the most valuable first.",
-              "- Propose a criteria change only when the same kind of gap is likely to repeat.", "",
-              "If you cannot judge (for example, the app does not start), set `blocked` to the reason.", "",
-              "## Output", "",
-              "Write the verdict as JSON to `%s` (create the folder if needed)." % inbox,
-              "Replace every placeholder. Use empty lists when you have no proposals.", "",
-              "```json", verdict_skeleton(target, criteria), "```"]
-    return "\n".join(lines)
+    values["earlier"] = "\n".join(
+        ["Earlier judgements of this target (read them; check that their findings are fixed):"] +
+        ["- `%s`: %s%s" % (e["file"], e["verdict"], "; no: " + ", ".join(e["no"]) if e.get("no") else "")
+         for e in earlier[-3:]]) if earlier else ""
+    values["criteria"] = "\n\n".join(
+        "### %s@%s — %s\n\n%s" % (c["id"], c["version"], c["title"], criterion_brief(c)) for c in criteria)
+    values["skeleton"] = verdict_skeleton(target, criteria)
+    values["target"] = render_template(project.prompt_text("brief", part), values, "prompts/brief/" + part).strip()
+    text = render_template(project.prompt_text("brief", "judge.md"), values, "prompts/brief/judge.md")
+    return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -1199,7 +1187,7 @@ def criteria_history_errors(project, base, staged):
     """Project criteria may not disappear, keep their origin, and bump the version on edits."""
     errors = []
     tree = "HEAD" if staged else base
-    for directory in [project.project_criteria_dir]:
+    for directory in [project.criteria_dir]:
         rel_dir = project.rel(directory)
         code, out = git(project, "ls-tree", "-r", "--name-only", tree, "--", rel_dir)
         if code != 0:
@@ -1241,66 +1229,147 @@ def print_json(data):
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
+def _copy_tree(source, target, names=None, skip=()):
+    """Copy files from source into target. Returns the relative paths written."""
+    written = []
+    for path in sorted(Path(source).rglob("*")):
+        rel = path.relative_to(source)
+        if not path.is_file() or any(part in SKIP_COPY for part in rel.parts) or path.suffix == ".pyc":
+            continue
+        if names is not None and rel.parts[0] not in names:
+            continue
+        if any(rel.parts[0] == s for s in skip):
+            continue
+        dest = Path(target) / rel
+        if dest.exists() and dest.read_bytes() == path.read_bytes():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(str(path), str(dest))
+        if path.name == "todo.py":
+            dest.chmod(0o755)
+        written.append(rel.as_posix())
+    return written
+
+
+def import_criteria(project, source):
+    """Copy a folder of criteria into the project. A file whose id matches an existing one replaces it."""
+    source = project.resolve(source)
+    if not source.is_dir():
+        raise TodoError("criteria folder not found: %s" % source)
+    existing = {c["id"]: Path(c["path"]) for c in project.all_criteria().values()}
+    copied, replaced = [], []
+    for path in criterion_files(source):
+        rel = path.relative_to(source)
+        folder = rel.parent.as_posix()
+        criterion = parse_criterion(path, folder_area=None if folder == "." else folder)
+        dest = project.criteria_dir / rel
+        old = existing.get(criterion["id"])
+        if old is not None and old.resolve() != dest.resolve():
+            old.unlink()
+            replaced.append(project.rel(old))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(str(path), str(dest))
+        copied.append(project.rel(dest))
+    project._criteria = None
+    return copied, replaced
+
+
+CLAUDE_MD_BLOCK = """<!-- todo-loop:start -->
+## todo-loop
+
+This project is built with a judged todo-list loop. Everything it uses is in
+`.todo-loop/`. Before you work on the project, read `.todo-loop/LOOP.md`.
+The next step is always: `python3 .todo-loop/todo.py next`.
+<!-- todo-loop:end -->
+"""
+
+
 def cmd_init(project, args):
-    created = []
-    config_path = project.state_dir / "config.json"
-    if not config_path.exists() or args.force:
-        config = read_json(SKILL_DIR / "templates" / "config.json")
-        if args.spec:
-            config["spec"] = args.spec
-        if args.criteria:
-            config["criteria_dirs"] = config.get("criteria_dirs", []) + [
-                c for c in args.criteria if c not in config.get("criteria_dirs", [])]
-        if args.no_defaults:
-            config["inherit_defaults"] = False
-        write_json(config_path, config)
-        created.append(config_path)
-        project.config = deep_merge(DEFAULT_CONFIG, config)
-    for directory in [project.project_criteria_dir, project.judgements_dir / "inbox"]:
-        if not directory.exists():
-            directory.mkdir(parents=True)
-            created.append(directory)
-    readme = project.project_criteria_dir / "README.md"
-    if not readme.exists():
-        readme.write_text(
-            "# Project criteria\n\n"
-            "Satisfaction criteria for this project. One Markdown file per criterion.\n"
-            "Files here override defaults with the same id. Template:\n"
-            "`%s`\n\nCreate one with `todo.py criterion-new`.\n" % (SKILL_DIR / "templates" / "criterion.md"),
-            encoding="utf-8")
-        created.append(readme)
-    if not project.state_path.exists():
-        project.save_state(project.load_state())
-        created.append(project.state_path)
+    if (project.state_dir / "config.json").exists():
+        raise TodoError("%s is already initialized; to take a newer engine and prompts, "
+                        "run `upgrade --from <scaffold folder>`" % project.root)
+    if ENGINE_DIR == project.state_dir.resolve():
+        raise TodoError("run init with the scaffold's todo.py, not a project's copy")
+    project.root.mkdir(parents=True, exist_ok=True)
+    skip = ("criteria",) if args.no_defaults else ()
+    written = _copy_tree(ENGINE_DIR, project.state_dir, skip=skip)
+    if args.no_defaults:
+        written += _copy_tree(ENGINE_DIR / "criteria", project.criteria_dir, names=("README.md",))
+    config = read_json(project.state_dir / "config.json")
+    if args.spec:
+        config["spec"] = args.spec
+    write_json(project.state_dir / "config.json", config)
+    project.config = deep_merge(DEFAULT_CONFIG, config)
+    created = [".todo-loop/ (%d files)" % len(written)]
+    for directory in [project.criteria_dir, project.judgements_dir / "inbox"]:
+        directory.mkdir(parents=True, exist_ok=True)
+    for source in args.criteria or []:
+        copied, replaced = import_criteria(project, source)
+        created.append("%d criteria from %s" % (len(copied), source))
+        created += ["  replaced %s" % r for r in replaced]
+    project.save_state(project.load_state())
     if not project.todo_path.exists():
         write_json(project.todo_path, [])
-        created.append(project.todo_path)
+        created.append(project.rel(project.todo_path))
     progress = project.resolve(project.config["progress_file"])
     if not progress.exists():
-        text = (SKILL_DIR / "templates" / "progress.md").read_text(encoding="utf-8")
+        text = (project.state_dir / "templates" / "progress.md").read_text(encoding="utf-8")
         progress.write_text(text.replace("{spec}", project.config["spec"])
                             .replace("{todo_file}", project.config["todo_file"]), encoding="utf-8")
-        created.append(progress)
-    for path in created:
-        print("created %s" % project.rel(path))
-    if not created:
-        print("nothing to do: already initialized")
+        created.append(project.rel(progress))
+    spec = project.resolve(project.config["spec"])
+    if not spec.exists():
+        spec.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(str(project.state_dir / "templates" / "spec.md"), str(spec))
+        created.append("%s (from the spec template: fill it in before planning)" % project.rel(spec))
+    if not args.no_claude_md:
+        claude_md = project.root / "CLAUDE.md"
+        text = claude_md.read_text(encoding="utf-8") if claude_md.exists() else ""
+        if "<!-- todo-loop:start -->" not in text:
+            claude_md.write_text((text.rstrip("\n") + "\n\n" if text.strip() else "") + CLAUDE_MD_BLOCK,
+                                 encoding="utf-8")
+            created.append("CLAUDE.md (todo-loop section)")
+    for line in created:
+        print("created %s" % line)
     project._criteria = None
-    criteria = project.all_criteria()
-    print("criteria: %d loaded from %s" % (len(criteria), ", ".join(project.rel(d) for d in project.criteria_dirs())))
+    print("criteria: %d in %s" % (len(project.all_criteria()), project.rel(project.criteria_dir)))
     for error in project.criteria_errors:
         print("warning: %s" % error)
     project.criteria_errors = []
+    print("engine: %s" % project.engine_command)
     print("next: %s" % project.next_action()["action"])
+
+
+def cmd_upgrade(project, args):
+    if not (project.state_dir / "config.json").exists():
+        raise TodoError("%s is not initialized; run init first" % project.root)
+    source = Path(os.path.expanduser(args.source)).resolve()
+    if not (source / "todo.py").exists():
+        raise TodoError("%s is not a todo-loop scaffold folder (no todo.py)" % source)
+    if source == project.state_dir.resolve():
+        raise TodoError("--from must be another scaffold, not this project's .todo-loop")
+    if args.dry_run:
+        written = [rel.relative_to(source).as_posix() for rel in sorted(source.rglob("*"))
+                   if rel.is_file() and rel.relative_to(source).parts[0] in UPGRADABLE
+                   and not any(p in SKIP_COPY for p in rel.parts) and rel.suffix != ".pyc"
+                   and (not (project.state_dir / rel.relative_to(source)).exists()
+                        or (project.state_dir / rel.relative_to(source)).read_bytes() != rel.read_bytes())]
+    else:
+        written = _copy_tree(source, project.state_dir, names=UPGRADABLE)
+    for rel in written:
+        print("%s .todo-loop/%s" % ("would update" if args.dry_run else "updated", rel))
+    print("%d file(s)%s; criteria, config and project data were not touched. Review with `git diff`."
+          % (len(written), " would change" if args.dry_run else " changed"))
 
 
 def cmd_validate(project, args):
     errors = project.validate_items(project.load_items())
     criteria = project.all_criteria()
     errors += project.criteria_errors
-    for cid in project.config.get("disable") or []:
-        if cid not in criteria:
-            errors.append("config.disable names unknown criterion %s" % cid)
+    for key in ("criteria_dirs", "inherit_defaults", "defaults_dir", "disable"):
+        if key in read_json(project.state_dir / "config.json", {}):
+            errors.append("config.%s is no longer used: criteria live only in %s"
+                          % (key, project.rel(project.criteria_dir)))
     if errors:
         print("\n".join(errors))
         raise TodoError("%d problem(s)" % len(errors))
@@ -1454,10 +1523,8 @@ def cmd_criteria(project, args):
     if args.json:
         print_json([{k: v for k, v in c.items() if k != "body" or args.full} for c in criteria])
         return
-    disabled = set(project.config.get("disable") or [])
     for c in criteria:
-        flag = "" if c["status"] == "active" and c["id"] not in disabled else " [%s]" % (
-            "disabled" if c["id"] in disabled else c["status"])
+        flag = "" if c["status"] == "active" else " [%s]" % c["status"]
         print("%s@%s (%s)%s — %s" % (c["id"], c["version"], c["origin"], flag, c["title"]))
         print("    %s" % project.rel(c["path"]))
         scope = {k: v for k, v in c["scope"].items() if v}
@@ -1616,10 +1683,12 @@ def cmd_install_hook(project, args):
     if code != 0:
         raise TodoError("not a git repository: %s" % project.root)
     hook = project.root / out.strip() / "pre-commit"
+    code, top = git(project, "rev-parse", "--show-toplevel")
+    root = os.path.relpath(str(project.root), top.strip()) if code == 0 else str(project.root)
     marker = "# todo-loop append-only check"
-    line = ('engine="%s"; if [ -f "$engine" ]; then python3 "$engine" --root "%s" check-append-only --staged '
-            '|| exit 1; else echo "todo-loop: $engine not found; append-only check skipped" >&2; fi'
-            % (Path(__file__).resolve(), project.root))
+    line = ('root="%s"; engine="$root/.todo-loop/todo.py"; if [ -f "$engine" ]; then '
+            'python3 "$engine" --root "$root" check-append-only --staged || exit 1; '
+            'else echo "todo-loop: $engine not found; append-only check skipped" >&2; fi' % root)
     if hook.exists():
         text = hook.read_text(encoding="utf-8")
         if marker in text:
@@ -1651,9 +1720,9 @@ def _set_frontmatter(text, key, value):
 
 def cmd_criterion_new(project, args):
     cid = _slug(args.id)
-    if cid in project.all_criteria() and project.all_criteria()[cid]["origin"] != "default":
+    if cid in project.all_criteria():
         raise TodoError("criterion %s already exists: %s" % (cid, project.all_criteria()[cid]["path"]))
-    directory = project.resolve(args.dir) if args.dir else project.project_criteria_dir
+    directory = project.criteria_dir / args.dir if args.dir else project.criteria_dir
     path = directory / ("%s.md" % cid)
     if path.exists():
         raise TodoError("%s exists" % path)
@@ -1684,22 +1753,15 @@ def cmd_criterion_new(project, args):
     print("created %s" % project.rel(path))
 
 
-def cmd_criterion_override(project, args):
-    criteria = project.all_criteria()
-    if args.id not in criteria:
-        raise TodoError("no criterion %s" % args.id)
-    source = criteria[args.id]
-    if source["origin"] != "default":
-        raise TodoError("%s is already a project criterion: %s" % (args.id, source["path"]))
-    directory = project.project_criteria_dir
-    path = directory / ("%s.md" % args.id)
-    text = Path(source["path"]).read_text(encoding="utf-8")
-    text = _set_frontmatter(text, "origin", args.origin)
-    directory.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    parse_criterion(path)
-    _log_criteria(project, args.id, source["version"], args.origin, "overrode default")
-    print("created %s (edit it, then run criterion-bump %s)" % (project.rel(path), args.id))
+def cmd_criteria_import(project, args):
+    copied, replaced = import_criteria(project, args.dir)
+    for path in replaced:
+        print("replaced %s" % path)
+    for path in copied:
+        criterion = parse_criterion(project.root / path)
+        _log_criteria(project, criterion["id"], criterion["version"], criterion["origin"],
+                      "imported from %s" % args.dir)
+        print("copied %s" % path)
 
 
 def cmd_criterion_bump(project, args):
@@ -1707,8 +1769,6 @@ def cmd_criterion_bump(project, args):
     if args.id not in criteria:
         raise TodoError("no criterion %s" % args.id)
     criterion = criteria[args.id]
-    if criterion["origin"] == "default":
-        raise TodoError("%s is a default; run criterion-override first" % args.id)
     path = Path(criterion["path"])
     version = criterion["version"] + 1
     text = _set_frontmatter(path.read_text(encoding="utf-8"), "version", str(version))
@@ -1736,17 +1796,27 @@ def _log_criteria(project, cid, version, origin, note):
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="todo.py", description=__doc__.split("\n\n")[0])
-    parser.add_argument("--root", default=".", help="project root (default: current folder)")
+    parser.add_argument("--root", default=None,
+                        help="project root (default: the project this copy of todo.py belongs to, "
+                             "else the current folder)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("init", help="create .todo-loop/, todo.json and the progress file")
-    p.add_argument("--spec", help="path of the spec file")
+    p = sub.add_parser("init", help="copy the scaffold into <root>/.todo-loop and create the project files")
+    p.add_argument("--spec", help="path of the spec or PRD (default spec.md; created from a template if missing)")
     p.add_argument("--criteria", action="append", metavar="DIR",
-                   help="shared criteria folder (repeatable). Order of precedence: defaults < shared "
-                        "folders in the given order < the project's own .todo-loop/criteria")
-    p.add_argument("--no-defaults", action="store_true", help="do not load the default criteria")
-    p.add_argument("--force", action="store_true", help="rewrite config.json from the template")
+                   help="copy the criteria in DIR into the project (repeatable); same id replaces a default")
+    p.add_argument("--no-defaults", action="store_true", help="do not copy the default criteria")
+    p.add_argument("--no-claude-md", action="store_true", help="do not add a todo-loop section to CLAUDE.md")
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("upgrade", help="replace the engine, prompts, docs and templates from a newer scaffold")
+    p.add_argument("--from", dest="source", required=True, metavar="DIR", help="the scaffold folder")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=cmd_upgrade)
+
+    p = sub.add_parser("criteria-import", help="copy a folder of criteria into the project")
+    p.add_argument("dir")
+    p.set_defaults(func=cmd_criteria_import)
 
     sub.add_parser("validate", help="check todo.json and criteria").set_defaults(func=cmd_validate)
 
@@ -1842,24 +1912,26 @@ def build_parser():
     p.add_argument("--tags", help="comma-separated")
     p.add_argument("--phases", help="comma-separated: plan, work, round (default: work)")
     p.add_argument("--source", help="where this came from (user message, judgement file)")
-    p.add_argument("--dir", help="target folder (default: criteria_dir, the project's own folder)")
+    p.add_argument("--dir", help="subfolder of the criteria folder, e.g. cli or api/auth "
+                                 "(a file there without a scope applies to that area)")
     p.set_defaults(func=cmd_criterion_new)
-
-    p = sub.add_parser("criterion-override", help="copy a default criterion into the project")
-    p.add_argument("id")
-    p.add_argument("--origin", choices=["user", "agent"], default="agent")
-    p.set_defaults(func=cmd_criterion_override)
 
     p = sub.add_parser("criterion-bump", help="increase a criterion version after an edit")
     p.add_argument("id")
     p.add_argument("--note", required=True, help="what changed and why")
     p.add_argument("--status", choices=["active", "proposed", "retired"])
     p.set_defaults(func=cmd_criterion_bump)
+    for command in sub.choices.values():
+        # --root works before or after the command name.
+        command.add_argument("--root", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.root is None:
+        own = ENGINE_DIR.name == STATE_DIRNAME and (ENGINE_DIR / "config.json").exists()
+        args.root = str(ENGINE_DIR.parent) if own else "."
     project = None
     try:
         project = Project(args.root)

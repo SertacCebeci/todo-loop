@@ -6,12 +6,14 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SCRIPT = REPO / ".claude" / "skills" / "todo-loop" / "scripts" / "todo.py"
+SCAFFOLD = REPO / ".claude" / "skills" / "todo-loop" / "scaffold"
+SCRIPT = SCAFFOLD / "todo.py"
 
 spec = importlib.util.spec_from_file_location("todo", SCRIPT)
 todo = importlib.util.module_from_spec(spec)
@@ -95,24 +97,74 @@ class InitAndAddTests(EngineTest):
 
     def test_init_with_external_criteria_and_no_defaults(self):
         shared = self.tmp / "shared"
-        shared.mkdir()
+        (shared / "cli").mkdir(parents=True)
         (shared / "house.md").write_text("---\nid: house-style\ntitle: House\norigin: user\nstatus: active\n"
                                          "version: 1\n---\n## Questions\n- [Q1] Uses house style?\n")
+        (shared / "cli" / "flags.md").write_text("- Long flags have short forms\n")
         other = Path(tempfile.mkdtemp())
         try:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 todo.main(["--root", str(other), "init", "--criteria", str(shared), "--no-defaults"])
-            ids = set(todo.Project(other).all_criteria())
-            self.assertEqual(ids, {"house-style"})
-            # The project's own folder wins over a shared folder.
-            (other / ".todo-loop/criteria/house.md").write_text("---\nid: house-style\ntitle: Local\n---\n"
-                                                                 "## Questions\n- Local rule?\n")
-            self.assertEqual(todo.Project(other).all_criteria()["house-style"]["title"], "Local")
-            self.assertEqual(json.loads((other / ".todo-loop/config.json").read_text())["criteria_dirs"],
-                             [str(shared)])
+            criteria = todo.Project(other).all_criteria()
+            self.assertEqual(set(criteria), {"house-style", "flags"})
+            self.assertEqual(criteria["flags"]["scope"]["areas"], ["cli"])
+            self.assertTrue((other / ".todo-loop/criteria/cli/flags.md").exists())
+            # The project owns its copy: the source folder can change or vanish.
+            shutil.rmtree(shared)
+            self.assertEqual(set(todo.Project(other).all_criteria()), {"house-style", "flags"})
+            self.assertNotIn("criteria_dirs", json.loads((other / ".todo-loop/config.json").read_text()))
         finally:
             shutil.rmtree(other)
+
+    def test_init_copies_a_self_contained_scaffold(self):
+        state = self.tmp / ".todo-loop"
+        for rel in ["todo.py", "LOOP.md", "prompts/work.md", "prompts/brief/judge.md", "docs/config.md",
+                    "templates/todo/schema.json", "templates/spec.md", "criteria/core/intent.md"]:
+            self.assertTrue((state / rel).exists(), rel)
+        self.assertIn("todo-loop:start", (self.tmp / "CLAUDE.md").read_text())
+        self.assertIn("## Overview", (self.tmp / "spec.md").read_text())
+        skill = str(SCAFFOLD.parent)
+        for path in state.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(skill, path.read_text(encoding="utf-8"), path)
+                self.assertNotIn("$SKILL", path.read_text(encoding="utf-8"), path)
+        # The project's own engine runs from anywhere and finds its project.
+        result = subprocess.run([sys.executable, str(state / "todo.py"), "next"], cwd=tempfile.gettempdir(),
+                                capture_output=True, text=True)
+        self.assertEqual(json.loads(result.stdout)["action"], "plan", result.stderr)
+        self.assertIn("already initialized", self.run_cli("init", expect=1))
+
+    def test_init_keeps_existing_claude_md_and_spec(self):
+        other = Path(tempfile.mkdtemp())
+        try:
+            (other / "CLAUDE.md").write_text("# Mine\n")
+            (other / "prd.md").write_text("# My PRD\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                todo.main(["init", "--root", str(other), "--spec", "prd.md"])
+            text = (other / "CLAUDE.md").read_text()
+            self.assertTrue(text.startswith("# Mine\n"))
+            self.assertEqual(text.count("todo-loop:start"), 1)
+            self.assertEqual((other / "prd.md").read_text(), "# My PRD\n")
+            self.assertFalse((other / "spec.md").exists())
+        finally:
+            shutil.rmtree(other)
+
+    def test_upgrade_replaces_engine_files_but_not_criteria_or_config(self):
+        state = self.tmp / ".todo-loop"
+        (state / "prompts/work.md").write_text("old prompt")
+        criterion = state / "criteria/core/intent.md"
+        criterion.write_text(criterion.read_text() + "\n<!-- project note -->\n")
+        config = json.loads((state / "config.json").read_text())
+        config["loop"]["items_per_session"] = 9
+        (state / "config.json").write_text(json.dumps(config))
+        self.assertIn("would update .todo-loop/prompts/work.md",
+                      self.run_cli("upgrade", "--from", str(SCAFFOLD), "--dry-run"))
+        self.assertEqual((state / "prompts/work.md").read_text(), "old prompt")
+        self.run_cli("upgrade", "--from", str(SCAFFOLD))
+        self.assertEqual((state / "prompts/work.md").read_text(), (SCAFFOLD / "prompts/work.md").read_text())
+        self.assertIn("project note", criterion.read_text())
+        self.assertEqual(json.loads((state / "config.json").read_text())["loop"]["items_per_session"], 9)
 
     def test_add_assigns_ids_defaults_and_priority(self):
         self.add(item("first"), item("second", priority=50))
@@ -200,14 +252,24 @@ class CriteriaTests(EngineTest):
         self.assertTrue(todo.area_matches("api", "api"))
         self.assertFalse(todo.area_matches("api", "apis"))
 
-    def test_project_overrides_default_and_disable(self):
-        self.run_cli("criterion-override", "security", "--origin", "user")
+    def test_import_replaces_a_default_by_id_and_retire_turns_it_off(self):
+        mine = self.tmp / "mine"
+        mine.mkdir()
+        (mine / "security.md").write_text("---\nid: security\ntitle: Our security\norigin: user\n---\n"
+                                          "## Gates\n- No secrets in logs\n")
+        out = self.run_cli("criteria-import", str(mine))
+        self.assertIn("replaced .todo-loop/criteria/quality/security.md", out)
         self.assertEqual(self.project.all_criteria()["security"]["origin"], "user")
+        self.assertFalse((self.tmp / ".todo-loop/criteria/quality/security.md").exists())
+        self.run_cli("criterion-bump", "maintainability", "--status", "retired", "--note", "not needed")
+        self.assertNotIn("maintainability", {c["id"] for c in self.project.active_criteria()})
+
+    def test_old_layer_keys_are_reported(self):
         config = self.tmp / ".todo-loop/config.json"
         data = json.loads(config.read_text())
-        data["disable"] = ["maintainability"]
+        data["criteria_dirs"] = ["/somewhere"]
         config.write_text(json.dumps(data))
-        self.assertNotIn("maintainability", {c["id"] for c in self.project.active_criteria()})
+        self.assertIn("config.criteria_dirs is no longer used", self.run_cli("validate", expect=1))
 
     def test_minimal_criterion_without_frontmatter(self):
         self.write_criterion("Done Means.md", "# Done means tested\n\n## Gates\n\n- Every command has a test\n"
@@ -276,7 +338,8 @@ class CriteriaTests(EngineTest):
         self.run_cli("criterion-bump", "fast-search", "--note", "tighten to 100 ms")
         self.assertEqual(self.project.all_criteria()["fast-search"]["version"], 2)
         self.assertEqual(self.project.load_state()["criteria_log"][-1]["note"], "tighten to 100 ms")
-        self.run_cli("criterion-bump", "security", "--note", "x", expect=1)
+        self.run_cli("criterion-bump", "security", "--note", "a default is the project's own file")
+        self.assertEqual(self.project.all_criteria()["security"]["version"], 2)
 
 
 class LoopTests(EngineTest):
@@ -482,10 +545,27 @@ class LoopTests(EngineTest):
     def test_prompt_engine_command_and_headings(self):
         self.add(item("a"))
         text = self.run_cli("prompt", "T-001")
-        self.assertRegex(text, r'--root "[^"]+" <command>')
+        self.assertIn("run from the project root: `python3 .todo-loop/todo.py <command>`", text)
         self.assertNotIn("\n## Gates", text)
         self.assertIn("Gates (a `no` fails the target):\n- [G1]", text)
         self.assertIn('{"q": "G1", "answer": "yes|no|n/a", "evidence": "..."}', text)
+
+    def test_brief_comes_from_the_project_templates(self):
+        self.add(item("a"))
+        brief = self.tmp / ".todo-loop/prompts/brief/item.md"
+        brief.write_text(brief.read_text() + "\nAlso open the app on a phone.\n")
+        self.assertIn("Also open the app on a phone.", self.run_cli("prompt", "T-001"))
+        self.assertNotIn("<!--", self.run_cli("prompt", "T-001"))
+        brief.write_text("{{nope}}")
+        self.assertIn("unknown slot(s) {{nope}}", self.run_cli("prompt", "T-001", expect=1))
+
+    def test_edited_default_criterion_asks_for_plan_items(self):
+        self.add(item("a"))
+        self.pass_plan()
+        self.assertEqual(self.next()["action"], "work")
+        path = self.tmp / ".todo-loop/criteria/core/intent.md"
+        path.write_text(path.read_text().replace("## Questions\n", "## Questions\n\n- [Q9] (should) Is it fun?\n"))
+        self.assertEqual(self.next(), dict(self.next(), action="plan-criterion", criteria=["core-intent"]))
 
     def test_gaps_reports_questions_failed_on_several_items(self):
         self.add(item("a", area="ui/editor"), item("b", area="ui/list"), item("c"))
@@ -646,7 +726,7 @@ class AppendOnlyTests(EngineTest):
 
 class TemplateTests(unittest.TestCase):
     def test_example_matches_schema(self):
-        root = SCRIPT.parent.parent / "templates" / "todo"
+        root = SCAFFOLD / "templates" / "todo"
         schema = json.loads((root / "schema.json").read_text())
         example = json.loads((root / "example.json").read_text())
         self.assertEqual(todo.schema_errors(example, schema), [])
@@ -657,7 +737,7 @@ class TemplateTests(unittest.TestCase):
         try:
             template = tmp / "tpl"
             template.mkdir()
-            schema = json.loads((SCRIPT.parent.parent / "templates/todo/schema.json").read_text())
+            schema = json.loads((SCAFFOLD / "templates/todo/schema.json").read_text())
             schema["items"]["properties"]["estimate"] = {"type": "integer", "default": 1}
             (template / "schema.json").write_text(json.dumps(schema))
             (tmp / ".todo-loop").mkdir()

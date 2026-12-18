@@ -6,7 +6,7 @@ Goal: finish one item perfectly, prove it, and leave the code base clean.
 
 ```bash
 pwd && ls -la
-python3 $SKILL/scripts/todo.py status
+python3 .todo-loop/todo.py status
 cat todo-progress.md          # notes from earlier sessions
 git log --oneline -20
 ```
@@ -34,14 +34,14 @@ the problem in the progress file, and fix it first.
 ## 4. Self-verify and hand over to the judge
 
 ```bash
-python3 $SKILL/scripts/todo.py mark T-012 --passes true \
+python3 .todo-loop/todo.py mark T-012 --passes true \
   --evidence "npm test -- search" --evidence "screenshots/T-012-search.png"
 ```
 
 `--evidence` is required. Commit `todo.json` with the message
 `todo-loop: self-verified T-012` (bookkeeping commits never start with the item
 id: `git log --grep '^T-012:'` must find only code commits). Then run `next`:
-it asks for the judge (see judge-phase.md). The engine refuses a judgement for
+it asks for the judge (see `prompts/judge.md`). The engine refuses a judgement for
 an item that is not self-verified. Never skip the judge. Only the judge's
 verdict makes the pass final.
 

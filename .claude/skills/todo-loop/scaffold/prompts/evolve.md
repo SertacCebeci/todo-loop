@@ -28,7 +28,7 @@ judge should ask…", "for the API part…".
    Otherwise create one:
 
    ```bash
-   python3 $SKILL/scripts/todo.py criterion-new --id search-speed \
+   python3 .todo-loop/todo.py criterion-new --id search-speed \
      --title "Search feels instant" --origin user --areas search \
      --gate "Results appear within 200 ms for 10 000 notes" \
      --could "Are matches highlighted?" \
@@ -61,9 +61,11 @@ and for files the user wrote or edited by hand.
    `source`: the criterion file).
 5. `todo.py criterion-planned <id>` (or `--all`), then commit.
 
-To change a default for this project, run `todo.py criterion-override <id>
---origin user`, edit the copy, then `criterion-bump`. To turn a default off,
-add its id to `disable` in the config.
+Default criteria are the project's own files: edit one in
+`.todo-loop/criteria/`, then `criterion-bump <id> --note "<why>"`. To turn one
+off: `criterion-bump <id> --status retired --note "<why>"`. If the user's new
+rule overlaps a default, prefer a separate `user` criterion next to it: the
+default keeps its meaning and the user's rule stays visible as theirs.
 
 ## You add or change criteria yourself
 

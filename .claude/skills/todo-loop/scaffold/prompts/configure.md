@@ -11,15 +11,18 @@ If the user names a folder of criteria (theirs or their team's):
 
 - At init: `todo.py init --criteria <folder>` (add `--no-defaults` if they
   want only theirs).
-- Later: add the folder to `criteria_dirs` in `.todo-loop/config.json`.
+- Later: `todo.py criteria-import <folder>`.
+
+Both copy the files into `.todo-loop/criteria/`. A file with the id of an
+existing criterion replaces it. The project then owns the copies: the loop
+never reads the user's folder again.
 
 Run `todo.py validate`. Plain bullet notes work as they are: each bullet is a
 should-question, `(must)` makes it a gate. Files in a subfolder apply to that
 part of the program (`cli/`, `api/auth/`). See "Minimal files" in
-criteria-format.md. If a note names its part only in prose ("only for the CLI
-part!!"), ask the user whether to move it into a subfolder of their folder, or
-copy it into `.todo-loop/criteria/<part>/` (the project's own folder; leave
-the user's folder unchanged unless they agree).
+`.todo-loop/docs/criteria-format.md`. If a note names its part only in prose ("only for the CLI
+part!!"), move the project's copy into `.todo-loop/criteria/<part>/` and tell
+the user.
 
 ## 2. Show the parts and their lenses
 
@@ -47,7 +50,7 @@ Then once for the whole product:
 
 - Taste: tone of text, visual style, a reference product they like.
 - Budgets: speed, size, supported platforms.
-- Defaults to turn off (add them to `disable`).
+- Defaults to turn off (`criterion-bump <id> --status retired --note "<why>"`).
 
 Offer concrete suggestions taken from the spec so the user can pick instead of
 write. Turn vague words into checks: "fast" → "the list renders in under
@@ -63,7 +66,7 @@ criterion with `phases: [round]`.
 One file per part, `origin: user`, `source: "configure, <date>"`:
 
 ```bash
-python3 $SKILL/scripts/todo.py criterion-new --id editor-done --origin user \
+python3 .todo-loop/todo.py criterion-new --id editor-done --origin user \
   --title "The editor feels finished" --areas ui/editor \
   --gate "Typing never lags, even in a 5 000-word note" \
   --question "Does undo work across every edit type?" \

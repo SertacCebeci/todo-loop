@@ -1,13 +1,9 @@
 {
-  "spec": "app_spec.txt",
+  "spec": "spec.md",
   "todo_file": "todo.json",
   "progress_file": "todo-progress.md",
-  "template": "${skill}/templates/todo",
+  "template": ".todo-loop/templates/todo",
   "criteria_dir": ".todo-loop/criteria",
-  "criteria_dirs": [],
-  "inherit_defaults": true,
-  "defaults_dir": "${skill}/defaults/criteria",
-  "disable": [],
   "judge": {
     "batch_size": 1,
     "max_new_items": 3

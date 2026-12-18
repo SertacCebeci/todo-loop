@@ -1,15 +1,17 @@
-# Default criteria
+# Criteria
 
-These files are the fallback satisfaction criteria of todo-loop. The engine
-loads them when `inherit_defaults` is true (the default). A project file with
-the same `id` overrides a default. Do not edit these files to tune one project:
-run `todo.py criterion-override <id>` and edit the copy.
+The satisfaction criteria of this project: what the judge checks. One
+Markdown file per criterion. They started as the todo-loop defaults
+(`origin: default`) and belong to this project now. Edit, add and retire them
+here; the loop reads no other folder. Format: `../docs/criteria-format.md`.
 
 The loader skips files named README.md and files that start with `_`.
 
-Part-specific defaults match the first segment of an item's `area`:
-`ui/...`, `api/...`, `cli/...`, `data/...`. If the project names its parts
-differently, override the criterion and change its `scope.areas`.
+A file without a `scope` in a subfolder applies to that part of the program:
+`cli/`, `api/auth/`. The defaults below set their scope in the frontmatter, so
+their folders are only for order. Part-specific defaults match the first
+segment of an item's `area`: `ui/...`, `api/...`, `cli/...`, `data/...`. If
+this project names its parts differently, change their `scope.areas`.
 
 | File | Phase | Scope |
 |---|---|---|

@@ -10,14 +10,14 @@ it from confirming your own conclusion.
 
 For each target:
 
-1. Make the brief: `python3 $SKILL/scripts/todo.py prompt <target> > /tmp/brief.md`
+1. Make the brief: `python3 .todo-loop/todo.py prompt <target> > /tmp/brief.md`
    (use the session scratchpad if there is one).
 2. Start a fresh subagent (Agent tool, general-purpose) with the brief as its
    prompt. Add only facts it cannot discover: how to start the app, test
    credentials, where screenshots go. Do not add your opinion of the work.
    Several item targets can run in parallel.
 3. The judge writes its verdict to `.todo-loop/judgements/inbox/<target>.json`.
-4. Apply it: `python3 $SKILL/scripts/todo.py record-judgement <target>`.
+4. Apply it: `python3 .todo-loop/todo.py record-judgement <target>`.
    The engine checks that every gate has an answer, computes the verdict,
    updates the item, appends proposed items (up to `judge.max_new_items`),
    writes the report to `.todo-loop/judgements/<target>.<n>.md` (findings
