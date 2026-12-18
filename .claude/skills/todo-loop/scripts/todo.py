@@ -1,0 +1,1493 @@
+#!/usr/bin/env python3
+"""todo-loop engine.
+
+Manages an append-only todo.json, loads satisfaction criteria from Markdown
+files, records judge verdicts, and tells the agent what to do next.
+
+Python 3.9+, standard library only. Run `todo.py -h` for the command list.
+"""
+
+import argparse
+import copy
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SKILL_DIR = Path(__file__).resolve().parent.parent
+STATE_DIRNAME = ".todo-loop"
+PHASES = ("plan", "work", "round")
+ANSWERS = ("yes", "no", "n/a")
+VERDICTS = ("satisfied", "gap", "fail", "blocked")
+ID_RE = re.compile(r"^T-(\d{3,})$")
+SPECIAL_TARGETS = ("PLAN", "ROUND")
+ENGINE_FIELDS = (
+    "id", "category", "area", "description", "steps", "passes", "priority",
+    "depends_on", "tags", "origin", "source", "rationale", "superseded_by",
+    "blocked", "verified_by", "judged",
+)
+ENGINE_MUTABLE = ("passes", "priority", "superseded_by", "blocked", "verified_by", "judged")
+
+DEFAULT_CONFIG = {
+    "spec": "app_spec.txt",
+    "todo_file": "todo.json",
+    "progress_file": "todo-progress.md",
+    "template": "${skill}/templates/todo",
+    "criteria_dirs": [".todo-loop/criteria"],
+    "inherit_defaults": True,
+    "defaults_dir": "${skill}/defaults/criteria",
+    "disable": [],
+    "judge": {"batch_size": 1, "max_new_items": 3},
+    "evolve": {"agent_criteria": "auto", "max_new_criteria_per_round": 2},
+    "loop": {
+        "confirm_plan": True,
+        "items_per_session": 1,
+        "max_rounds": 5,
+        "max_total_items": 500,
+        "max_plan_judgements": 3,
+    },
+}
+
+
+class TodoError(Exception):
+    """A user-facing error. Exit code 1 unless `code` says otherwise."""
+
+    def __init__(self, message, code=1):
+        super().__init__(message)
+        self.code = code
+
+
+def items_hash(items):
+    return hashlib.sha1(json.dumps(items, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def deep_merge(base, override):
+    result = copy.deepcopy(base)
+    for key, value in (override or {}).items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+def read_json(path, default=None):
+    path = Path(path)
+    if not path.exists():
+        return copy.deepcopy(default)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise TodoError("%s is not valid JSON: %s" % (path, exc))
+
+
+def write_json(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Minimal YAML subset for criterion frontmatter
+# ---------------------------------------------------------------------------
+
+def _split_list(inner):
+    parts, buf, quote = [], "", None
+    for ch in inner:
+        if quote:
+            buf += ch
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+            buf += ch
+        elif ch == ",":
+            parts.append(buf)
+            buf = ""
+        else:
+            buf += ch
+    if buf.strip():
+        parts.append(buf)
+    return parts
+
+
+def parse_scalar(raw):
+    value = raw.strip()
+    if value == "":
+        return ""
+    if value.startswith("[") and value.endswith("]"):
+        inner = value[1:-1].strip()
+        return [parse_scalar(part) for part in _split_list(inner)] if inner else []
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    lowered = value.lower()
+    if lowered in ("true", "false"):
+        return lowered == "true"
+    if lowered in ("null", "~"):
+        return None
+    if re.fullmatch(r"-?\d+", value):
+        return int(value)
+    return value
+
+
+def parse_block(lines):
+    lines = [l.rstrip() for l in lines if l.strip() and not l.strip().startswith("#")]
+    if not lines:
+        return {}
+    if all(l.startswith("- ") or l == "-" for l in lines):
+        return [parse_scalar(l[2:]) for l in lines]
+    result, i = {}, 0
+    while i < len(lines):
+        line = lines[i]
+        if line[0] in " \t":
+            raise TodoError("unexpected indentation in frontmatter: %r" % line)
+        key, sep, value = line.partition(":")
+        if not sep:
+            raise TodoError("frontmatter line has no ':': %r" % line)
+        key = key.strip()
+        i += 1
+        if value.strip() == "":
+            block = []
+            while i < len(lines) and (lines[i][0] in " \t" or lines[i].startswith("- ")):
+                block.append(lines[i])
+                i += 1
+            if block:
+                indent = min(len(b) - len(b.lstrip()) for b in block)
+                result[key] = parse_block([b[indent:] for b in block])
+            else:
+                result[key] = None
+        else:
+            result[key] = parse_scalar(value)
+    return result
+
+
+def split_frontmatter(text):
+    if not text.startswith("---"):
+        return None, text
+    lines = text.splitlines()
+    for index in range(1, len(lines)):
+        if lines[index].strip() == "---":
+            return parse_block(lines[1:index]), "\n".join(lines[index + 1:])
+    raise TodoError("frontmatter is not closed with '---'")
+
+
+# ---------------------------------------------------------------------------
+# Criteria
+# ---------------------------------------------------------------------------
+
+QUESTION_RE = re.compile(
+    r"^\s*[-*]\s+\[(?P<qid>[GQ]\d+)\]\s*(?:\((?P<sev>must|should|could)\)\s*)?(?P<text>.+?)\s*$"
+)
+SCOPE_KEYS = ("categories", "areas", "tags", "phases")
+
+
+def parse_criterion(path, text=None):
+    path = Path(path)
+    text = path.read_text(encoding="utf-8") if text is None else text
+    meta, body = split_frontmatter(text)
+    if meta is None:
+        raise TodoError("%s: no frontmatter" % path)
+    errors = []
+    for key in ("id", "title", "origin", "status", "version"):
+        if key not in meta or meta[key] in ("", None):
+            errors.append("missing '%s'" % key)
+    if meta.get("origin") not in (None, "default", "user", "agent"):
+        errors.append("origin must be default, user or agent")
+    if meta.get("status") not in (None, "active", "proposed", "retired"):
+        errors.append("status must be active, proposed or retired")
+    if "version" in meta and (not isinstance(meta["version"], int) or meta["version"] < 1):
+        errors.append("version must be an integer >= 1")
+    scope = meta.get("scope") or {}
+    if not isinstance(scope, dict):
+        errors.append("scope must be a mapping")
+        scope = {}
+    for key, value in scope.items():
+        if key not in SCOPE_KEYS:
+            errors.append("unknown scope key '%s'" % key)
+        elif not isinstance(value, list):
+            errors.append("scope.%s must be a list" % key)
+    for phase in scope.get("phases") or []:
+        if phase not in PHASES:
+            errors.append("unknown phase '%s'" % phase)
+
+    gates, questions, section = [], [], None
+    for line in body.splitlines():
+        heading = re.match(r"^##\s+(.+?)\s*$", line)
+        if heading:
+            name = heading.group(1).strip().lower()
+            section = name if name in ("gates", "questions") else None
+            continue
+        match = QUESTION_RE.match(line)
+        if not match or section is None:
+            continue
+        qid, sev, qtext = match.group("qid"), match.group("sev"), match.group("text")
+        if section == "gates":
+            if not qid.startswith("G"):
+                errors.append("%s is under Gates; gate ids start with G" % qid)
+            if sev not in (None, "must"):
+                errors.append("%s: gates are always 'must'" % qid)
+            gates.append({"id": qid, "severity": "must", "text": qtext})
+        else:
+            if not qid.startswith("Q"):
+                errors.append("%s is under Questions; question ids start with Q" % qid)
+            if sev == "must":
+                errors.append("%s: a 'must' question belongs under Gates" % qid)
+            questions.append({"id": qid, "severity": sev or "should", "text": qtext})
+    ids = [q["id"] for q in gates + questions]
+    duplicates = sorted({x for x in ids if ids.count(x) > 1})
+    if duplicates:
+        errors.append("duplicate question ids: %s" % ", ".join(duplicates))
+    if not ids:
+        errors.append("no gates or questions")
+    if errors:
+        raise TodoError("%s: %s" % (path, "; ".join(errors)))
+    return {
+        "id": str(meta["id"]),
+        "title": meta["title"],
+        "scope": {k: list(scope.get(k) or []) for k in SCOPE_KEYS},
+        "origin": meta["origin"],
+        "status": meta["status"],
+        "version": meta["version"],
+        "source": meta.get("source") or "",
+        "path": str(path),
+        "gates": gates,
+        "questions": questions,
+        "body": body.strip(),
+    }
+
+
+def criterion_files(directory):
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    files = []
+    for path in sorted(directory.rglob("*.md")):
+        if path.name.lower() == "readme.md" or path.name.startswith("_"):
+            continue
+        files.append(path)
+    return files
+
+
+def area_matches(scope_area, item_area):
+    scope_area = (scope_area or "").strip("/")
+    item_area = (item_area or "").strip("/")
+    return item_area == scope_area or item_area.startswith(scope_area + "/")
+
+
+def criterion_applies(criterion, phase, item=None):
+    scope = criterion["scope"]
+    phases = scope["phases"] or ["work"]
+    if phase not in phases:
+        return False
+    if phase != "work" or item is None:
+        return True
+    if scope["categories"] and item.get("category") not in scope["categories"]:
+        return False
+    if scope["areas"] and not any(area_matches(a, item.get("area")) for a in scope["areas"]):
+        return False
+    if scope["tags"] and not set(scope["tags"]) & set(item.get("tags") or []):
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Mini JSON Schema validator
+# ---------------------------------------------------------------------------
+
+def _type_ok(value, name):
+    if name == "string":
+        return isinstance(value, str)
+    if name == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if name == "boolean":
+        return isinstance(value, bool)
+    if name == "array":
+        return isinstance(value, list)
+    if name == "object":
+        return isinstance(value, dict)
+    if name == "null":
+        return value is None
+    return True
+
+
+def schema_errors(value, schema, path="$"):
+    errors = []
+    expected = schema.get("type")
+    if expected:
+        names = expected if isinstance(expected, list) else [expected]
+        if not any(_type_ok(value, n) for n in names):
+            return ["%s: expected %s" % (path, " or ".join(names))]
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append("%s: must be one of %s" % (path, schema["enum"]))
+    if isinstance(value, str):
+        if "pattern" in schema and not re.search(schema["pattern"], value):
+            errors.append("%s: %r does not match %s" % (path, value, schema["pattern"]))
+        if len(value) < schema.get("minLength", 0):
+            errors.append("%s: too short" % path)
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            errors.append("%s: needs at least %d entries" % (path, schema["minItems"]))
+        if "items" in schema:
+            for index, entry in enumerate(value):
+                errors += schema_errors(entry, schema["items"], "%s[%d]" % (path, index))
+    if isinstance(value, dict):
+        for key in schema.get("required", []):
+            if key not in value:
+                errors.append("%s: missing '%s'" % (path, key))
+        props = schema.get("properties", {})
+        extra = schema.get("additionalProperties", True)
+        for key, entry in value.items():
+            if key in props:
+                errors += schema_errors(entry, props[key], "%s.%s" % (path, key))
+            elif extra is False:
+                errors.append("%s: unknown field '%s'" % (path, key))
+            elif isinstance(extra, dict):
+                errors += schema_errors(entry, extra, "%s.%s" % (path, key))
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Project
+# ---------------------------------------------------------------------------
+
+class Project:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.state_dir = self.root / STATE_DIRNAME
+        self.config = deep_merge(DEFAULT_CONFIG, read_json(self.state_dir / "config.json", {}))
+        self._criteria = None
+        self._schema = None
+
+    # paths ---------------------------------------------------------------
+    def resolve(self, raw):
+        expanded = str(raw).replace("${skill}", str(SKILL_DIR))
+        path = Path(os.path.expanduser(expanded))
+        return path if path.is_absolute() else self.root / path
+
+    @property
+    def todo_path(self):
+        return self.resolve(self.config["todo_file"])
+
+    @property
+    def state_path(self):
+        return self.state_dir / "state.json"
+
+    @property
+    def judgements_dir(self):
+        return self.state_dir / "judgements"
+
+    def rel(self, path):
+        try:
+            return str(Path(path).resolve().relative_to(self.root))
+        except ValueError:
+            return str(path)
+
+    # template ------------------------------------------------------------
+    @property
+    def schema(self):
+        if self._schema is None:
+            template = self.resolve(self.config["template"])
+            schema_path = template / "schema.json" if template.is_dir() else template
+            schema = read_json(schema_path)
+            if schema is None:
+                raise TodoError("template schema not found: %s" % schema_path)
+            item_schema = schema.get("items", {})
+            missing = [f for f in ENGINE_FIELDS if f not in item_schema.get("properties", {})]
+            if missing:
+                raise TodoError("template %s lacks engine fields: %s" % (schema_path, ", ".join(missing)))
+            self._schema = schema
+        return self._schema
+
+    @property
+    def item_schema(self):
+        return self.schema["items"]
+
+    @property
+    def mutable_fields(self):
+        return tuple(self.item_schema.get("x-mutable", ENGINE_MUTABLE))
+
+    # items ---------------------------------------------------------------
+    def load_items(self):
+        items = read_json(self.todo_path, [])
+        if not isinstance(items, list):
+            raise TodoError("%s must contain a JSON array" % self.todo_path)
+        return items
+
+    def save_items(self, items):
+        errors = self.validate_items(items)
+        if errors:
+            raise TodoError("refusing to save invalid todo file:\n  " + "\n  ".join(errors))
+        write_json(self.todo_path, items)
+
+    def validate_items(self, items):
+        errors = schema_errors(items, self.schema)
+        ids = [item.get("id") for item in items if isinstance(item, dict)]
+        seen = set()
+        for item_id in ids:
+            if item_id in seen:
+                errors.append("duplicate id %s" % item_id)
+            seen.add(item_id)
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_id = item.get("id")
+            target = item.get("superseded_by")
+            if target is not None and (target not in seen or target == item_id):
+                errors.append("%s: superseded_by %s is not another existing item" % (item_id, target))
+            for dep in item.get("depends_on") or []:
+                if dep not in seen or dep == item_id:
+                    errors.append("%s: depends_on %s is not another existing item" % (item_id, dep))
+        errors += self._cycle_errors(items)
+        return errors
+
+    @staticmethod
+    def _cycle_errors(items):
+        graph = {i.get("id"): list(i.get("depends_on") or []) for i in items if isinstance(i, dict)}
+        state, errors = {}, []
+
+        def visit(node, trail):
+            if state.get(node) == "done":
+                return
+            if state.get(node) == "open":
+                errors.append("dependency cycle: %s" % " -> ".join(trail + [node]))
+                return
+            state[node] = "open"
+            for dep in graph.get(node, []):
+                if dep in graph:
+                    visit(dep, trail + [node])
+            state[node] = "done"
+
+        for node in graph:
+            visit(node, [])
+        return errors
+
+    def new_item(self, data, items):
+        if not isinstance(data, dict):
+            raise TodoError("an item must be a JSON object")
+        forbidden = [k for k in ("id", "passes", "judged", "superseded_by", "blocked") if k in data]
+        if forbidden:
+            raise TodoError("new items cannot set: %s" % ", ".join(forbidden))
+        item = {}
+        for key, prop in self.item_schema.get("properties", {}).items():
+            if "default" in prop:
+                item[key] = copy.deepcopy(prop["default"])
+        item.update(copy.deepcopy(data))
+        numbers = [int(ID_RE.match(i["id"]).group(1)) for i in items if ID_RE.match(i.get("id", ""))]
+        item["id"] = "T-%03d" % (max(numbers, default=0) + 1)
+        item["passes"] = False
+        if "priority" not in data:
+            item["priority"] = max([i.get("priority", 0) for i in items], default=0) + 1
+        ordered = {"id": item["id"]}
+        ordered.update({k: v for k, v in item.items() if k != "id"})
+        return ordered
+
+    # state ---------------------------------------------------------------
+    def load_state(self):
+        state = read_json(self.state_path, {}) or {}
+        state.setdefault("plan", None)
+        state.setdefault("rounds", [])
+        state.setdefault("criteria_log", [])
+        return state
+
+    def save_state(self, state):
+        write_json(self.state_path, state)
+
+    # criteria ------------------------------------------------------------
+    def criteria_dirs(self):
+        dirs = []
+        if self.config.get("inherit_defaults", True):
+            dirs.append(self.resolve(self.config["defaults_dir"]))
+        dirs += [self.resolve(d) for d in self.config.get("criteria_dirs", [])]
+        return dirs
+
+    def all_criteria(self):
+        """Every criterion file, later layers override earlier ones by id."""
+        if self._criteria is None:
+            merged = {}
+            for directory in self.criteria_dirs():
+                layer = {}
+                for path in criterion_files(directory):
+                    criterion = parse_criterion(path)
+                    if criterion["id"] in layer:
+                        raise TodoError("criterion id %s is defined twice in %s" % (criterion["id"], directory))
+                    layer[criterion["id"]] = criterion
+                merged.update(layer)
+            self._criteria = merged
+        return self._criteria
+
+    def active_criteria(self):
+        disabled = set(self.config.get("disable") or [])
+        return [c for c in self.all_criteria().values() if c["status"] == "active" and c["id"] not in disabled]
+
+    def criteria_for(self, target, items=None):
+        if target == "PLAN":
+            phase, item = "plan", None
+        elif target == "ROUND":
+            phase, item = "round", None
+        else:
+            phase, item = "work", self.find(items if items is not None else self.load_items(), target)
+        return [c for c in self.active_criteria() if criterion_applies(c, phase, item)]
+
+    def fingerprint(self, phase=None):
+        pairs = sorted(
+            "%s@%s" % (c["id"], c["version"])
+            for c in self.active_criteria()
+            if phase is None or phase in (c["scope"]["phases"] or ["work"])
+        )
+        return hashlib.sha1("\n".join(pairs).encode()).hexdigest()[:12]
+
+    # queries -------------------------------------------------------------
+    @staticmethod
+    def find(items, item_id):
+        for item in items:
+            if item.get("id") == item_id:
+                return item
+        raise TodoError("no item with id %s" % item_id)
+
+    @staticmethod
+    def active(items):
+        return [i for i in items if not i.get("superseded_by")]
+
+    def resolve_item(self, items, item_id):
+        """Follow superseded_by links to the item that replaces item_id."""
+        item, seen = self.find(items, item_id), set()
+        while item.get("superseded_by") and item["id"] not in seen:
+            seen.add(item["id"])
+            item = self.find(items, item["superseded_by"])
+        return item
+
+    def is_stale(self, item, items):
+        judged = item.get("judged")
+        if not item.get("passes") or not judged or judged.get("verdict") not in ("satisfied", "gap"):
+            return False
+        recorded = judged.get("criteria") or {}
+        for criterion in self.criteria_for(item["id"], items):
+            if criterion["id"] not in recorded or recorded[criterion["id"]] < criterion["version"]:
+                return True
+        return False
+
+    def classify(self, items):
+        groups = {"superseded": [], "passing": [], "awaiting": [], "stale": [],
+                  "failing": [], "blocked": [], "waiting": [], "ready": []}
+        for item in items:
+            if item.get("superseded_by"):
+                groups["superseded"].append(item)
+                continue
+            if item.get("passes"):
+                groups["passing"].append(item)
+                if not item.get("judged"):
+                    groups["awaiting"].append(item)
+                elif self.is_stale(item, items):
+                    groups["stale"].append(item)
+                continue
+            groups["failing"].append(item)
+            if item.get("blocked"):
+                groups["blocked"].append(item)
+            elif all(self.resolve_item(items, d).get("passes") for d in item.get("depends_on") or []):
+                groups["ready"].append(item)
+            else:
+                groups["waiting"].append(item)
+        groups["ready"].sort(key=lambda i: (i.get("priority", 0), items.index(i)))
+        return groups
+
+    def next_action(self):
+        items = self.load_items()
+        state = self.load_state()
+        loop = self.config["loop"]
+        if not items:
+            return {"action": "plan", "reason": "todo file is empty",
+                    "spec": self.config["spec"]}
+        plan = state.get("plan")
+        plan_runs = (plan or {}).get("runs", 0)
+        if not plan:
+            return {"action": "judge", "target": "PLAN", "reason": "plan not judged yet"}
+        if plan.get("verdict") == "fail":
+            if plan_runs >= loop["max_plan_judgements"]:
+                return {"action": "escalate", "reason": "plan failed judgement %d times" % plan_runs}
+            if plan.get("todo_hash") == items_hash(items):
+                return {"action": "revise-plan", "report": plan.get("file"),
+                        "reason": "plan failed its judgement; fix the failed gates in the todo file"}
+            return {"action": "judge", "target": "PLAN", "reason": "plan was revised; judge it again"}
+        if loop.get("confirm_plan", True) and not plan.get("confirmed"):
+            return {"action": "confirm-plan", "reason": "show the plan summary to the user and ask for approval"}
+
+        groups = self.classify(items)
+        batch = self.config["judge"]["batch_size"]
+        if groups["stale"]:
+            return {"action": "judge", "targets": [i["id"] for i in groups["stale"]],
+                    "reason": "criteria changed after these items were judged"}
+        if groups["awaiting"] and (len(groups["awaiting"]) >= batch or not groups["ready"]):
+            return {"action": "judge", "targets": [i["id"] for i in groups["awaiting"]],
+                    "reason": "items passed self-verification and wait for the judge"}
+        if groups["ready"]:
+            item = groups["ready"][0]
+            return {"action": "work", "target": item["id"], "description": item["description"],
+                    "reason": "highest priority ready item"}
+        if groups["failing"]:
+            return {"action": "blocked",
+                    "blocked": [{"id": i["id"], "reason": i["blocked"]} for i in groups["blocked"]],
+                    "waiting": [i["id"] for i in groups["waiting"]],
+                    "reason": "open items exist but none can start; ask the user"}
+
+        rounds = state["rounds"]
+        fingerprint = self.fingerprint()
+        if rounds:
+            last = rounds[-1]
+            unchanged = last.get("fingerprint") == fingerprint and last.get("item_count") == len(items)
+            if unchanged and last.get("new_items", 0) == 0:
+                if last.get("verdict") in ("satisfied", "gap"):
+                    return {"action": "done", "round": last["n"],
+                            "reason": "all active items pass and the last round added nothing"}
+                return {"action": "escalate", "round": last["n"],
+                        "reason": "the last round failed a gate but proposed no items"}
+            if len(rounds) >= loop["max_rounds"]:
+                return {"action": "limit", "reason": "max_rounds (%d) reached" % loop["max_rounds"]}
+        return {"action": "judge", "target": "ROUND", "round": len(rounds) + 1,
+                "reason": "all active items pass; judge the whole product"}
+
+    def status(self):
+        items = self.load_items()
+        state = self.load_state()
+        groups = self.classify(items)
+        criteria = self.active_criteria()
+        origins = {}
+        for c in criteria:
+            origins[c["origin"]] = origins.get(c["origin"], 0) + 1
+        areas = {}
+        for item in self.active(items):
+            key = item.get("area") or "(none)"
+            entry = areas.setdefault(key, [0, 0])
+            entry[1] += 1
+            entry[0] += 1 if item.get("passes") else 0
+        return {
+            "root": str(self.root),
+            "items": {
+                "total": len(items),
+                "active": len(items) - len(groups["superseded"]),
+                "superseded": len(groups["superseded"]),
+                "passing": len(groups["passing"]),
+                "awaiting_judge": len(groups["awaiting"]),
+                "stale": len(groups["stale"]),
+                "failing": len(groups["failing"]),
+                "blocked": len(groups["blocked"]),
+                "waiting_on_deps": len(groups["waiting"]),
+            },
+            "areas": {k: "%d/%d" % tuple(v) for k, v in sorted(areas.items())},
+            "criteria": {"active": len(criteria), "by_origin": origins, "fingerprint": self.fingerprint()},
+            "plan": state.get("plan"),
+            "rounds": state["rounds"],
+            "next": self.next_action(),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Judgements
+# ---------------------------------------------------------------------------
+
+def load_verdicts(path):
+    data = read_json(path)
+    if data is None:
+        raise TodoError("verdict file not found: %s" % path)
+    return data if isinstance(data, list) else [data]
+
+
+def check_verdict(verdict, criteria):
+    """Return (answers_by_criterion, errors, warnings)."""
+    errors, warnings = [], []
+    by_id = {c["id"]: c for c in criteria}
+    answers = {}
+    for entry in verdict.get("criteria") or []:
+        cid = entry.get("id")
+        if cid not in by_id:
+            errors.append("criterion %r does not apply to this target" % cid)
+            continue
+        known = {q["id"] for q in by_id[cid]["gates"] + by_id[cid]["questions"]}
+        bucket = answers.setdefault(cid, {})
+        for answer in entry.get("answers") or []:
+            qid, value = answer.get("q"), answer.get("answer")
+            if qid not in known:
+                errors.append("%s: unknown question %r" % (cid, qid))
+            elif value not in ANSWERS:
+                errors.append("%s#%s: answer must be yes, no or n/a" % (cid, qid))
+            else:
+                bucket[qid] = answer
+    for criterion in criteria:
+        bucket = answers.get(criterion["id"], {})
+        for gate in criterion["gates"]:
+            if gate["id"] not in bucket:
+                errors.append("%s#%s: gate not answered" % (criterion["id"], gate["id"]))
+            elif bucket[gate["id"]]["answer"] == "no" and not bucket[gate["id"]].get("evidence"):
+                errors.append("%s#%s: a failed gate needs evidence" % (criterion["id"], gate["id"]))
+        for question in criterion["questions"]:
+            if question["id"] not in bucket:
+                warnings.append("%s#%s: question not answered" % (criterion["id"], question["id"]))
+    return answers, errors, warnings
+
+
+def compute_verdict(verdict, criteria, answers):
+    if verdict.get("blocked"):
+        return "blocked"
+    failed_gate = any(
+        answers.get(c["id"], {}).get(g["id"], {}).get("answer") == "no"
+        for c in criteria for g in c["gates"]
+    )
+    if failed_gate:
+        return "fail"
+    open_should = any(
+        answers.get(c["id"], {}).get(q["id"], {}).get("answer") == "no"
+        for c in criteria for q in c["questions"] if q["severity"] == "should"
+    )
+    return "gap" if open_should else "satisfied"
+
+
+def render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings):
+    lines = ["# Judgement: %s" % target, "",
+             "- Verdict: **%s**" % verdict_name,
+             "- At: %s" % now_iso()]
+    if verdict.get("blocked"):
+        lines.append("- Blocked: %s" % verdict["blocked"])
+    if verdict.get("summary"):
+        lines += ["", verdict["summary"]]
+    for criterion in criteria:
+        lines += ["", "## %s@%s — %s" % (criterion["id"], criterion["version"], criterion["title"]), ""]
+        bucket = answers.get(criterion["id"], {})
+        for q in criterion["gates"] + criterion["questions"]:
+            answer = bucket.get(q["id"], {})
+            label = answer.get("answer", "unanswered")
+            lines.append("- [%s] (%s) **%s** — %s" % (q["id"], q["severity"], label, q["text"]))
+            if answer.get("evidence"):
+                lines.append("  - evidence: %s" % answer["evidence"])
+    if added:
+        lines += ["", "## Items added", ""] + ["- %s: %s" % (i["id"], i["description"]) for i in added]
+    if overflow:
+        lines += ["", "## Proposed items not added (cap reached)", ""]
+        lines += ["- %s" % (p.get("description") or json.dumps(p, ensure_ascii=False)) for p in overflow]
+    if verdict.get("criteria_proposals"):
+        lines += ["", "## Criteria proposals", ""]
+        for p in verdict["criteria_proposals"]:
+            lines.append("- %s" % json.dumps(p, ensure_ascii=False))
+    if warnings:
+        lines += ["", "## Warnings", ""] + ["- %s" % w for w in warnings]
+    lines += ["", "## Raw verdict", "", "```json", json.dumps(verdict, indent=2, ensure_ascii=False), "```", ""]
+    return "\n".join(lines)
+
+
+def record_judgement(project, target, verdict, dry_run=False):
+    items = project.load_items()
+    state = project.load_state()
+    criteria = project.criteria_for(target, items)
+    answers, errors, warnings = check_verdict(verdict, criteria)
+    if verdict.get("target") not in (None, target):
+        errors.append("verdict is for %s, not %s" % (verdict.get("target"), target))
+    if target not in SPECIAL_TARGETS:
+        item = project.find(items, target)
+        if item.get("superseded_by"):
+            errors.append("%s is superseded by %s" % (target, item["superseded_by"]))
+    if errors:
+        raise TodoError("invalid verdict for %s:\n  %s" % (target, "\n  ".join(errors)))
+    verdict_name = compute_verdict(verdict, criteria, answers)
+
+    proposals = list(verdict.get("proposed_items") or [])
+    cap = project.config["judge"]["max_new_items"] if target not in SPECIAL_TARGETS else len(proposals)
+    limit = project.config["loop"]["max_total_items"]
+    room = max(0, limit - len(items))
+    take = proposals[:min(cap, room)]
+    overflow = proposals[len(take):]
+    added = []
+    round_no = len(state["rounds"]) + 1 if target == "ROUND" else len(state["rounds"])
+    for proposal in take:
+        proposal = {k: v for k, v in dict(proposal).items()
+                    if k not in ("id", "passes", "judged", "superseded_by", "blocked")}
+        if target not in SPECIAL_TARGETS:
+            proposal.setdefault("priority", project.find(items, target).get("priority", 0))
+        if not str(proposal.get("origin", "")).startswith(("lens:", "round:")):
+            proposal["origin"] = "round:%d" % round_no if target == "ROUND" else "lens:%s" % target
+        new = project.new_item(proposal, items + added)
+        added.append(new)
+    items = items + added
+
+    project.judgements_dir.mkdir(parents=True, exist_ok=True)
+    seq = len(list(project.judgements_dir.glob("%s.*.md" % target))) + 1
+    report_path = project.judgements_dir / ("%s.%d.md" % (target, seq))
+    for new in added:
+        if not new.get("source"):
+            new["source"] = project.rel(report_path)
+    record = {
+        "verdict": verdict_name,
+        "criteria": {c["id"]: c["version"] for c in criteria},
+        "round": round_no,
+        "at": now_iso(),
+        "file": project.rel(report_path),
+    }
+
+    if target == "PLAN":
+        previous = state.get("plan") or {}
+        state["plan"] = dict(record, runs=previous.get("runs", 0) + 1, todo_hash=items_hash(items),
+                             confirmed=previous.get("confirmed", False) if verdict_name != "fail" else False)
+    elif target == "ROUND":
+        state["rounds"].append(dict(record, n=round_no, new_items=len(added),
+                                    fingerprint=project.fingerprint(), item_count=len(items)))
+    else:
+        item = project.find(items, target)
+        item["judged"] = record
+        if verdict_name == "blocked":
+            item["passes"] = False
+            item["blocked"] = verdict["blocked"]
+        else:
+            item["passes"] = verdict_name in ("satisfied", "gap")
+
+    result = {
+        "target": target, "verdict": verdict_name, "report": project.rel(report_path),
+        "added": [i["id"] for i in added], "overflow": len(overflow),
+        "criteria_proposals": verdict.get("criteria_proposals") or [], "warnings": warnings,
+    }
+    if dry_run:
+        return result
+    project.save_items(items)
+    project.save_state(state)
+    report_path.write_text(
+        render_judgement(target, verdict_name, verdict, criteria, answers, added, overflow, warnings),
+        encoding="utf-8")
+    return result
+
+
+def judge_prompt(project, target):
+    items = project.load_items()
+    criteria = project.criteria_for(target, items)
+    inbox = project.rel(project.judgements_dir / "inbox" / ("%s.json" % target))
+    skeleton = {
+        "target": target,
+        "summary": "one paragraph: what you checked and what you found",
+        "blocked": None,
+        "criteria": [
+            {"id": c["id"], "answers": [
+                {"q": q["id"], "answer": "yes|no|n/a", "evidence": "command, output, file:line or screenshot path"}
+                for q in c["gates"] + c["questions"]]}
+            for c in criteria
+        ],
+        "proposed_items": [{
+            "category": "functional", "area": "", "description": "one observable behavior",
+            "steps": ["Step 1: ...", "Step 2: check ..."],
+            "origin": "lens:<criterion-id>#<question-id>", "rationale": "the evidence that shows the gap",
+        }],
+        "criteria_proposals": [{
+            "criterion": "<existing id or new id>", "change": "add-question|add-gate|new-criterion",
+            "text": "the question", "scope": {"areas": []}, "rationale": "why this matters here",
+        }],
+    }
+    lines = ["You are the todo-loop judge. You are independent of the agent that did the work.",
+             "Do not trust claims. Check everything yourself: read the code, run the commands, look at the screen.",
+             "Do not change project files. Write only the verdict file.", ""]
+    if target == "PLAN":
+        spec = project.config["spec"]
+        lines += ["## Target: the plan",
+                  "Judge the plan in `%s` against the spec in `%s`." % (project.rel(project.todo_path), spec),
+                  "Run `python3 %s status --root %s` for an overview." % (Path(__file__).resolve(), project.root), ""]
+    elif target == "ROUND":
+        lines += ["## Target: the whole product",
+                  "All active items pass. Judge the product as a user would, from a clean start.",
+                  "Spec: `%s`. Todo file: `%s`." % (project.config["spec"], project.rel(project.todo_path)), ""]
+    else:
+        item = project.find(items, target)
+        lines += ["## Target: item %s" % target, "", "```json",
+                  json.dumps(item, indent=2, ensure_ascii=False), "```", "",
+                  "Find its commits with `git log --grep %s`. Run every step yourself." % target, ""]
+    lines += ["## Criteria", "",
+              "Answer every gate and every question. `no` on a gate fails the target. "
+              "`no` on a should-question is a gap: propose an item that closes it. "
+              "Use `n/a` only when the question cannot apply, and say why in evidence.", ""]
+    for criterion in criteria:
+        lines += ["### %s@%s — %s" % (criterion["id"], criterion["version"], criterion["title"]), "",
+                  criterion["body"], ""]
+    lines += ["## Rules for proposed items",
+              "- One observable behavior per item, with steps that check it.",
+              "- Set origin to lens:<criterion-id>#<question-id>.",
+              "- Leave out priority to queue the item right after the target. Set a lower number only for urgent work.",
+              "- Do not propose work that an existing item already covers. Read the todo file first.",
+              "- Propose at most %d items. Put the most valuable first." % project.config["judge"]["max_new_items"],
+              "- Propose a criteria change only when the same kind of gap is likely to repeat.", "",
+              "If you cannot judge (for example, the app does not start), set `blocked` to the reason.", "",
+              "## Output",
+              "Write this JSON to `%s` (create the folder if needed). Replace every placeholder. "
+              "Remove the example entries of proposed_items and criteria_proposals if you have none." % inbox,
+              "", "```json", json.dumps(skeleton, indent=2, ensure_ascii=False), "```"]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Append-only check
+# ---------------------------------------------------------------------------
+
+def git(project, *args):
+    proc = subprocess.run(["git", "-C", str(project.root)] + list(args),
+                          capture_output=True, text=True)
+    return proc.returncode, proc.stdout
+
+
+def git_text(project, ref, rel_path):
+    """File content at a git ref ("" means the index), path relative to the project root."""
+    code, out = git(project, "show", "%s:./%s" % (ref, rel_path))
+    return out if code == 0 else None
+
+
+def append_only_errors(project, base_items, current_items):
+    errors = []
+    mutable = set(project.mutable_fields)
+    current_ids = [i.get("id") for i in current_items]
+    for index, old in enumerate(base_items):
+        old_id = old.get("id")
+        if old_id not in current_ids:
+            errors.append("%s was removed" % old_id)
+            continue
+        if index >= len(current_items) or current_items[index].get("id") != old_id:
+            errors.append("%s moved from position %d" % (old_id, index))
+        new = current_items[current_ids.index(old_id)]
+        for key in sorted(set(old) | set(new)):
+            if key in mutable:
+                continue
+            if old.get(key) != new.get(key):
+                errors.append("%s: immutable field '%s' changed" % (old_id, key))
+    return errors
+
+
+def criteria_history_errors(project, base, staged):
+    """Project criteria may not disappear, keep their origin, and bump the version on edits."""
+    errors = []
+    tree = "HEAD" if staged else base
+    for directory in project.config.get("criteria_dirs", []):
+        rel_dir = project.rel(project.resolve(directory))
+        code, out = git(project, "ls-tree", "-r", "--name-only", tree, "--", rel_dir)
+        if code != 0:
+            continue
+        for name in out.splitlines():
+            filename = Path(name).name
+            if not name.endswith(".md") or filename.lower() == "readme.md" or filename.startswith("_"):
+                continue
+            old_text = git_text(project, tree, name)
+            if old_text is None:
+                continue
+            if staged:
+                new_text = git_text(project, "", name)
+            else:
+                path = project.root / name
+                new_text = path.read_text(encoding="utf-8") if path.exists() else None
+            if new_text is None:
+                errors.append("criterion file %s was deleted (set status: retired instead)" % name)
+                continue
+            if new_text == old_text:
+                continue
+            try:
+                old, new = parse_criterion(name, old_text), parse_criterion(name, new_text)
+            except TodoError as exc:
+                errors.append(str(exc))
+                continue
+            if old["origin"] != new["origin"]:
+                errors.append("%s: origin changed from %s to %s" % (name, old["origin"], new["origin"]))
+            if new["version"] <= old["version"]:
+                errors.append("%s: content changed but version stayed %s" % (name, new["version"]))
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+def print_json(data):
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def cmd_init(project, args):
+    created = []
+    config_path = project.state_dir / "config.json"
+    if not config_path.exists() or args.force:
+        config = read_json(SKILL_DIR / "templates" / "config.json")
+        if args.spec:
+            config["spec"] = args.spec
+        write_json(config_path, config)
+        created.append(config_path)
+        project.config = deep_merge(DEFAULT_CONFIG, config)
+    for directory in [project.resolve(d) for d in project.config["criteria_dirs"]] + [project.judgements_dir / "inbox"]:
+        if not directory.exists():
+            directory.mkdir(parents=True)
+            created.append(directory)
+    readme = project.resolve(project.config["criteria_dirs"][0]) / "README.md"
+    if not readme.exists():
+        readme.write_text(
+            "# Project criteria\n\n"
+            "Satisfaction criteria for this project. One Markdown file per criterion.\n"
+            "Files here override defaults with the same id. Template:\n"
+            "`%s`\n\nCreate one with `todo.py criterion-new`.\n" % (SKILL_DIR / "templates" / "criterion.md"),
+            encoding="utf-8")
+        created.append(readme)
+    if not project.state_path.exists():
+        project.save_state(project.load_state())
+        created.append(project.state_path)
+    if not project.todo_path.exists():
+        write_json(project.todo_path, [])
+        created.append(project.todo_path)
+    progress = project.resolve(project.config["progress_file"])
+    if not progress.exists():
+        text = (SKILL_DIR / "templates" / "progress.md").read_text(encoding="utf-8")
+        progress.write_text(text.replace("{spec}", project.config["spec"])
+                            .replace("{todo_file}", project.config["todo_file"]), encoding="utf-8")
+        created.append(progress)
+    for path in created:
+        print("created %s" % project.rel(path))
+    if not created:
+        print("nothing to do: already initialized")
+    print("next: %s" % project.next_action()["action"])
+
+
+def cmd_validate(project, args):
+    errors = project.validate_items(project.load_items())
+    try:
+        criteria = project.all_criteria()
+    except TodoError as exc:
+        errors.append(str(exc))
+        criteria = {}
+    for cid in project.config.get("disable") or []:
+        if cid not in criteria:
+            errors.append("config.disable names unknown criterion %s" % cid)
+    if errors:
+        print("\n".join(errors))
+        raise TodoError("%d problem(s)" % len(errors))
+    print("ok: %d items, %d criteria" % (len(project.load_items()), len(criteria)))
+
+
+def cmd_status(project, args):
+    data = project.status()
+    if args.json:
+        print_json(data)
+        return
+    it = data["items"]
+    print("todo-loop: %s" % data["root"])
+    print("items   %d active (%d superseded) · %d passing · %d failing" %
+          (it["active"], it["superseded"], it["passing"], it["failing"]))
+    print("        awaiting judge %d · stale %d · blocked %d · waiting on deps %d" %
+          (it["awaiting_judge"], it["stale"], it["blocked"], it["waiting_on_deps"]))
+    if data["areas"]:
+        print("areas   " + " · ".join("%s %s" % kv for kv in data["areas"].items()))
+    cr = data["criteria"]
+    print("criteria %d active %s · fingerprint %s" % (cr["active"], cr["by_origin"], cr["fingerprint"]))
+    plan = data["plan"]
+    print("plan    %s" % ("not judged" if not plan else "%s (runs %d, confirmed %s)" %
+                          (plan["verdict"], plan.get("runs", 0), plan.get("confirmed", False))))
+    if data["rounds"]:
+        last = data["rounds"][-1]
+        print("rounds  %d · last: %s, +%d items" % (len(data["rounds"]), last["verdict"], last["new_items"]))
+    nxt = data["next"]
+    detail = nxt.get("target") or ", ".join(nxt.get("targets", []))
+    print("next    %s %s — %s" % (nxt["action"], detail, nxt["reason"]))
+
+
+def cmd_next(project, args):
+    print_json(project.next_action())
+
+
+def cmd_show(project, args):
+    items = project.load_items()
+    item = project.find(items, args.id)
+    print_json(item)
+
+
+def cmd_list(project, args):
+    items = project.load_items()
+    groups = project.classify(items)
+    selected = items if args.filter == "all" else groups[args.filter]
+    for item in selected:
+        mark = "x" if item.get("passes") else " "
+        print("[%s] %s p%s %-12s %s" % (mark, item["id"], item.get("priority"), item.get("area") or "-",
+                                        item["description"]))
+
+
+def cmd_add(project, args):
+    if args.file == "-":
+        raw = sys.stdin.read()
+    elif args.file:
+        raw = Path(args.file).read_text(encoding="utf-8")
+    else:
+        raw = args.json
+    if not raw:
+        raise TodoError("give items with --json, --file PATH or --file - (stdin)")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise TodoError("input is not valid JSON: %s" % exc)
+    data = data if isinstance(data, list) else [data]
+    items = project.load_items()
+    limit = project.config["loop"]["max_total_items"]
+    if len(items) + len(data) > limit:
+        raise TodoError("max_total_items (%d) would be exceeded; ask the user" % limit, code=3)
+    added = []
+    for entry in data:
+        new = project.new_item(entry, items + added)
+        added.append(new)
+    project.save_items(items + added)
+    for new in added:
+        print("added %s: %s" % (new["id"], new["description"]))
+
+
+def _bool(text):
+    if text.lower() in ("true", "yes", "1"):
+        return True
+    if text.lower() in ("false", "no", "0"):
+        return False
+    raise argparse.ArgumentTypeError("expected true or false")
+
+
+def cmd_mark(project, args):
+    items = project.load_items()
+    item = project.find(items, args.id)
+    if item.get("superseded_by"):
+        raise TodoError("%s is superseded by %s" % (args.id, item["superseded_by"]))
+    if args.passes is True:
+        if not (args.evidence or item.get("verified_by")):
+            raise TodoError("give --evidence: a command, test or screenshot that shows it works")
+        item["passes"] = True
+        item["judged"] = None
+        item["blocked"] = None
+    elif args.passes is False:
+        item["passes"] = False
+    for evidence in args.evidence or []:
+        if evidence not in item.setdefault("verified_by", []):
+            item["verified_by"].append(evidence)
+    if args.block:
+        item["blocked"] = args.block
+        item["passes"] = False
+    if args.unblock:
+        item["blocked"] = None
+    if args.priority is not None:
+        item["priority"] = args.priority
+    project.save_items(items)
+    print_json(item)
+
+
+def cmd_supersede(project, args):
+    items = project.load_items()
+    old, new = project.find(items, args.old), project.find(items, args.new)
+    if old["id"] == new["id"]:
+        raise TodoError("an item cannot supersede itself")
+    if old.get("superseded_by"):
+        raise TodoError("%s is already superseded by %s" % (old["id"], old["superseded_by"]))
+    old["superseded_by"] = new["id"]
+    if project._cycle_errors([{"id": i["id"], "depends_on": [i["superseded_by"]] if i.get("superseded_by") else []}
+                              for i in items]):
+        raise TodoError("supersede chain would form a cycle")
+    project.save_items(items)
+    print("%s is superseded by %s" % (old["id"], new["id"]))
+
+
+def cmd_criteria(project, args):
+    if args.target:
+        criteria = project.criteria_for(args.target)
+    else:
+        criteria = sorted(project.all_criteria().values(), key=lambda c: c["id"])
+    if args.json:
+        print_json([{k: v for k, v in c.items() if k != "body" or args.full} for c in criteria])
+        return
+    disabled = set(project.config.get("disable") or [])
+    for c in criteria:
+        flag = "" if c["status"] == "active" and c["id"] not in disabled else " [%s]" % (
+            "disabled" if c["id"] in disabled else c["status"])
+        print("%s@%s (%s)%s — %s" % (c["id"], c["version"], c["origin"], flag, c["title"]))
+        print("    %s" % project.rel(c["path"]))
+        scope = {k: v for k, v in c["scope"].items() if v}
+        if scope:
+            print("    scope %s" % json.dumps(scope))
+        if args.full:
+            for q in c["gates"] + c["questions"]:
+                print("    [%s] (%s) %s" % (q["id"], q["severity"], q["text"]))
+
+
+def cmd_prompt(project, args):
+    print(judge_prompt(project, args.target))
+
+
+def cmd_record(project, args):
+    if not args.file and not args.target:
+        raise TodoError("give a target or --file")
+    path = Path(args.file) if args.file else project.judgements_dir / "inbox" / ("%s.json" % args.target)
+    results = []
+    for verdict in load_verdicts(path):
+        target = verdict.get("target") or args.target
+        if args.target and target != args.target:
+            raise TodoError("verdict file holds %s, expected %s" % (target, args.target))
+        results.append(record_judgement(project, target, verdict, dry_run=args.dry_run))
+    if not args.dry_run and not args.keep and path.parent.name == "inbox":
+        path.unlink()
+    print_json(results if len(results) > 1 else results[0])
+
+
+def cmd_confirm_plan(project, args):
+    state = project.load_state()
+    if not state.get("plan") or state["plan"].get("verdict") == "fail":
+        raise TodoError("the plan must pass its judgement before the user confirms it")
+    state["plan"]["confirmed"] = True
+    project.save_state(state)
+    print("plan confirmed")
+
+
+def cmd_check(project, args):
+    rel = project.rel(project.todo_path)
+    if args.staged:
+        base_text, current_text = git_text(project, "HEAD", rel), git_text(project, "", rel)
+    else:
+        base_text = git_text(project, args.base, rel)
+        current_text = project.todo_path.read_text(encoding="utf-8") if project.todo_path.exists() else None
+    errors = []
+    if base_text and current_text:
+        try:
+            errors += append_only_errors(project, json.loads(base_text), json.loads(current_text))
+        except json.JSONDecodeError as exc:
+            errors.append("todo file is not valid JSON: %s" % exc)
+    elif base_text and not current_text:
+        errors.append("%s was deleted" % rel)
+    errors += criteria_history_errors(project, args.base, args.staged)
+    if errors:
+        print("\n".join(errors))
+        raise TodoError("append-only check failed (%d problem(s))" % len(errors))
+    print("ok: append-only rules hold")
+
+
+def cmd_install_hook(project, args):
+    code, out = git(project, "rev-parse", "--git-path", "hooks")
+    if code != 0:
+        raise TodoError("not a git repository: %s" % project.root)
+    hook = project.root / out.strip() / "pre-commit"
+    marker = "# todo-loop append-only check"
+    line = 'python3 "%s" --root "%s" check-append-only --staged || exit 1' % (Path(__file__).resolve(), project.root)
+    if hook.exists():
+        text = hook.read_text(encoding="utf-8")
+        if marker in text:
+            print("hook already installed: %s" % hook)
+            return
+        text = text.rstrip("\n") + "\n\n%s\n%s\n" % (marker, line)
+    else:
+        text = "#!/bin/sh\n%s\n%s\n" % (marker, line)
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(text, encoding="utf-8")
+    hook.chmod(0o755)
+    print("installed %s" % hook)
+
+
+def _slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def _set_frontmatter(text, key, value):
+    pattern = re.compile(r"^%s:.*$" % re.escape(key), re.M)
+    end = text.index("\n---", 3)
+    head, tail = text[:end], text[end:]
+    if pattern.search(head):
+        head = pattern.sub("%s: %s" % (key, value), head, count=1)
+    else:
+        head += "\n%s: %s" % (key, value)
+    return head + tail
+
+
+def cmd_criterion_new(project, args):
+    cid = _slug(args.id)
+    if cid in project.all_criteria() and project.all_criteria()[cid]["origin"] != "default":
+        raise TodoError("criterion %s already exists: %s" % (cid, project.all_criteria()[cid]["path"]))
+    directory = project.resolve(args.dir or project.config["criteria_dirs"][0])
+    path = directory / ("%s.md" % cid)
+    if path.exists():
+        raise TodoError("%s exists" % path)
+    scope_lines = ["scope:"]
+    for key in SCOPE_KEYS:
+        values = [v.strip() for v in (getattr(args, key) or "").split(",") if v.strip()]
+        if key == "phases" and not values:
+            values = ["work"]
+        scope_lines.append("  %s: [%s]" % (key, ", ".join(values)))
+    gates = "\n".join("- [G%d] %s" % (n, t) for n, t in enumerate(args.gate or [], 1)) or "<!-- none -->"
+    questions = "\n".join("- [Q%d] (should) %s" % (n, t) for n, t in enumerate(args.question or [], 1)) \
+        or "<!-- none -->"
+    if not args.gate and not args.question:
+        raise TodoError("give at least one --gate or --question")
+    text = "\n".join([
+        "---", "id: %s" % cid, "title: %s" % args.title, *scope_lines,
+        "origin: %s" % args.origin, "status: active", "version: 1",
+        'source: "%s"' % (args.source or "").replace('"', "'"), "---", "",
+        args.why or "Why this matters to the user.", "", "## Gates", "", gates, "",
+        "## Questions", "", questions, "", "## Changelog", "",
+        "- v1 (%s): created by %s. %s" % (now_iso()[:10], args.origin, args.source or ""), ""])
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    parse_criterion(path)
+    _log_criteria(project, cid, 1, args.origin, "created")
+    print("created %s" % project.rel(path))
+
+
+def cmd_criterion_override(project, args):
+    criteria = project.all_criteria()
+    if args.id not in criteria:
+        raise TodoError("no criterion %s" % args.id)
+    source = criteria[args.id]
+    if source["origin"] != "default":
+        raise TodoError("%s is already a project criterion: %s" % (args.id, source["path"]))
+    directory = project.resolve(project.config["criteria_dirs"][0])
+    path = directory / ("%s.md" % args.id)
+    text = Path(source["path"]).read_text(encoding="utf-8")
+    text = _set_frontmatter(text, "origin", args.origin)
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    parse_criterion(path)
+    _log_criteria(project, args.id, source["version"], args.origin, "overrode default")
+    print("created %s (edit it, then run criterion-bump %s)" % (project.rel(path), args.id))
+
+
+def cmd_criterion_bump(project, args):
+    criteria = project.all_criteria()
+    if args.id not in criteria:
+        raise TodoError("no criterion %s" % args.id)
+    criterion = criteria[args.id]
+    if criterion["origin"] == "default":
+        raise TodoError("%s is a default; run criterion-override first" % args.id)
+    path = Path(criterion["path"])
+    version = criterion["version"] + 1
+    text = _set_frontmatter(path.read_text(encoding="utf-8"), "version", str(version))
+    if args.status:
+        text = _set_frontmatter(text, "status", args.status)
+    entry = "- v%d (%s): %s" % (version, now_iso()[:10], args.note)
+    if "## Changelog" in text:
+        text = text.rstrip("\n") + "\n" + entry + "\n"
+    else:
+        text = text.rstrip("\n") + "\n\n## Changelog\n\n" + entry + "\n"
+    path.write_text(text, encoding="utf-8")
+    parse_criterion(path)
+    _log_criteria(project, args.id, version, criterion["origin"], args.note)
+    project._criteria = None
+    stale = project.classify(project.load_items())["stale"]
+    print("%s is now v%d; %d item(s) need a new judgement" % (args.id, version, len(stale)))
+
+
+def _log_criteria(project, cid, version, origin, note):
+    state = project.load_state()
+    state["criteria_log"].append({"at": now_iso(), "criterion": cid, "version": version,
+                                  "origin": origin, "note": note})
+    project.save_state(state)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="todo.py", description=__doc__.split("\n\n")[0])
+    parser.add_argument("--root", default=".", help="project root (default: current folder)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="create .todo-loop/, todo.json and the progress file")
+    p.add_argument("--spec", help="path of the spec file")
+    p.add_argument("--force", action="store_true", help="rewrite config.json from the template")
+    p.set_defaults(func=cmd_init)
+
+    sub.add_parser("validate", help="check todo.json and criteria").set_defaults(func=cmd_validate)
+
+    p = sub.add_parser("status", help="summary of items, criteria, rounds and the next action")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_status)
+
+    sub.add_parser("next", help="the next action as JSON").set_defaults(func=cmd_next)
+
+    p = sub.add_parser("show", help="print one item")
+    p.add_argument("id")
+    p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("list", help="list items")
+    p.add_argument("filter", nargs="?", default="all",
+                   choices=["all", "ready", "failing", "passing", "awaiting", "stale", "blocked", "waiting", "superseded"])
+    p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("add", help="append items (id and passes are set for you)")
+    p.add_argument("--json", help="one item object or an array")
+    p.add_argument("--file", help="file with items, or - for stdin")
+    p.set_defaults(func=cmd_add)
+
+    p = sub.add_parser("mark", help="change the mutable fields of an item")
+    p.add_argument("id")
+    p.add_argument("--passes", type=_bool)
+    p.add_argument("--evidence", action="append", help="add to verified_by (repeatable)")
+    p.add_argument("--block", metavar="REASON")
+    p.add_argument("--unblock", action="store_true")
+    p.add_argument("--priority", type=int)
+    p.set_defaults(func=cmd_mark)
+
+    p = sub.add_parser("supersede", help="replace OLD with NEW (both must exist)")
+    p.add_argument("old")
+    p.add_argument("new")
+    p.set_defaults(func=cmd_supersede)
+
+    p = sub.add_parser("criteria", help="list criteria, or the ones that apply to a target")
+    p.add_argument("target", nargs="?", help="item id, PLAN or ROUND")
+    p.add_argument("--full", action="store_true", help="show gates and questions")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_criteria)
+
+    p = sub.add_parser("prompt", help="print the brief for a judge subagent")
+    p.add_argument("target", help="item id, PLAN or ROUND")
+    p.set_defaults(func=cmd_prompt)
+
+    p = sub.add_parser("record-judgement", help="apply a judge verdict")
+    p.add_argument("target", nargs="?", help="item id, PLAN or ROUND")
+    p.add_argument("--file", help="verdict JSON (default: .todo-loop/judgements/inbox/<target>.json)")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--keep", action="store_true", help="keep the inbox file")
+    p.set_defaults(func=cmd_record)
+
+    sub.add_parser("confirm-plan", help="record that the user approved the plan").set_defaults(func=cmd_confirm_plan)
+
+    p = sub.add_parser("check-append-only", help="compare with git: no removed items, no edited immutable fields")
+    p.add_argument("--base", default="HEAD")
+    p.add_argument("--staged", action="store_true", help="compare the index with HEAD (pre-commit)")
+    p.set_defaults(func=cmd_check)
+
+    sub.add_parser("install-hook", help="add check-append-only to .git/hooks/pre-commit").set_defaults(
+        func=cmd_install_hook)
+
+    p = sub.add_parser("criterion-new", help="create a project criterion file")
+    p.add_argument("--id", required=True)
+    p.add_argument("--title", required=True)
+    p.add_argument("--origin", choices=["user", "agent"], required=True)
+    p.add_argument("--why", help="one or two sentences: why it matters")
+    p.add_argument("--gate", action="append", help="a must-pass condition (repeatable)")
+    p.add_argument("--question", action="append", help="a should-question (repeatable)")
+    p.add_argument("--categories", help="comma-separated")
+    p.add_argument("--areas", help="comma-separated")
+    p.add_argument("--tags", help="comma-separated")
+    p.add_argument("--phases", help="comma-separated: plan, work, round (default: work)")
+    p.add_argument("--source", help="where this came from (user message, judgement file)")
+    p.add_argument("--dir", help="target folder (default: first criteria_dirs entry)")
+    p.set_defaults(func=cmd_criterion_new)
+
+    p = sub.add_parser("criterion-override", help="copy a default criterion into the project")
+    p.add_argument("id")
+    p.add_argument("--origin", choices=["user", "agent"], default="agent")
+    p.set_defaults(func=cmd_criterion_override)
+
+    p = sub.add_parser("criterion-bump", help="increase a criterion version after an edit")
+    p.add_argument("id")
+    p.add_argument("--note", required=True, help="what changed and why")
+    p.add_argument("--status", choices=["active", "proposed", "retired"])
+    p.set_defaults(func=cmd_criterion_bump)
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        args.func(Project(args.root), args)
+    except TodoError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return exc.code
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
