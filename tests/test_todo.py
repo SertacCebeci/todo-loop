@@ -469,9 +469,9 @@ class LoopTests(EngineTest):
     def test_prompt_engine_command_and_headings(self):
         self.add(item("a"))
         text = self.run_cli("prompt", "T-001")
-        self.assertRegex(text, r'--root "[^"]+" status')
+        self.assertRegex(text, r'--root "[^"]+" <command>')
         self.assertNotIn("\n## Gates", text)
-        self.assertIn("\n#### Gates", text)
+        self.assertIn("Gates (a `no` fails the target):\n- [G1]", text)
         self.assertIn('{"q": "G1", "answer": "yes|no|n/a", "evidence": "..."}', text)
 
     def test_gaps_reports_questions_failed_on_several_items(self):
@@ -497,6 +497,42 @@ class LoopTests(EngineTest):
         text = report.read_text()
         self.assertLess(text.index("## Findings"), text.index("## core-"))
         self.assertIn("gap edge-cases#Q1", text)
+
+    def test_brief_numbers_plain_criteria_and_lists_earlier_judgements(self):
+        self.write_criterion("notes.md", "# Notes\n\nBe nice.\n\n- short output\n- has help (must)\n")
+        self.add(item("a"))
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        text = self.run_cli("prompt", "T-001")
+        self.assertIn("- [G1] has help", text)
+        self.assertIn("- [Q1] (should) short output", text)
+        self.assertIn("Be nice.", text)
+        self.assertNotIn("Changelog", text)
+        verdict = set_answer(all_yes(self.project, "T-001"), "notes", "G1", "no")
+        self.judge("T-001", verdict)
+        text = self.run_cli("prompt", "T-001")
+        self.assertIn("Earlier judgements of this item", text)
+        self.assertIn("fail; no: notes#G1", text)
+
+    def test_proposed_items_are_slotted_after_their_dependencies(self):
+        self.add(item("setup", priority=10), item("feature", priority=50))
+        verdict = set_answer(all_yes(self.project, "PLAN"), "plan-coverage", "G1", "no")
+        verdict["proposed_items"] = [item("entry point", depends_on=["T-001"]), item("tail")]
+        for proposal in verdict["proposed_items"]:
+            proposal.pop("origin")
+        self.judge("PLAN", verdict)
+        items = self.project.load_items()
+        self.assertEqual(items[2]["priority"], 11)
+        self.assertEqual(items[3]["priority"], 51)
+
+    def test_gap_covered_by_open_item_does_not_warn(self):
+        self.add(item("a"), item("edge work"))
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        verdict = set_answer(all_yes(self.project, "T-001"), "edge-cases", "Q1", "no")
+        for entry in verdict["criteria"]:
+            for a in entry["answers"]:
+                if a["answer"] == "no":
+                    a["evidence"] = "empty input crashes; T-002 covers it"
+        self.assertEqual(self.judge("T-001", verdict)["warnings"], [])
 
     def test_record_from_inbox_and_cleanup(self):
         self.add(item("a"))

@@ -5,7 +5,7 @@ scope:
   phases: [work]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -28,4 +28,9 @@ program still works.
 ## Evidence
 
 - Run the test command from the project README, `init.sh` or `package.json`.
-- Use `git log --grep <item-id>` and `git show` to see the item's commits.
+- Use `git log --grep '^<item-id>:'` and `git show` to see the item's code commits.
+
+## Changelog
+
+- v1: created.
+- v2: evidence greps only code commits ('^T-012:').

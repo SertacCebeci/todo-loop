@@ -48,6 +48,13 @@ build), do not overrule it. Write the reason in the progress file and run a
 second judge with the same brief plus the disputed point stated as a
 question. The second verdict is final.
 
+## What the brief contains
+
+The item (empty fields left out), its code commits, the spec reference,
+earlier judgements of the same item with their failed questions, and every
+applicable criterion with numbered gates and questions. Plain-note criteria
+get their numbers here too, so answers always use G1/Q1 ids.
+
 ## Criteria proposals
 
 The verdict may hold `criteria_proposals`. The engine prints them and keeps

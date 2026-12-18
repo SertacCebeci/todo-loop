@@ -895,7 +895,11 @@ def record_judgement(project, target, verdict, dry_run=False):
     if errors:
         raise TodoError("invalid verdict for %s:\n  %s" % (target, "\n  ".join(errors)))
     verdict_name = compute_verdict(verdict, criteria, answers)
-    if verdict_name == "gap" and not verdict.get("proposed_items"):
+    known_ids = {i.get("id") for i in items}
+    covered = any(
+        set(re.findall(r"T-\d{3,}", a.get("evidence") or "")) & known_ids
+        for bucket in answers.values() for a in bucket.values() if a.get("answer") == "no")
+    if verdict_name == "gap" and not verdict.get("proposed_items") and not covered:
         warnings.append("verdict is 'gap' but no items were proposed; the gaps are only recorded in the report")
 
     proposals = list(verdict.get("proposed_items") or [])
@@ -909,8 +913,15 @@ def record_judgement(project, target, verdict, dry_run=False):
     for proposal in take:
         proposal = {k: v for k, v in dict(proposal).items()
                     if k not in ("id", "passes", "judged", "superseded_by", "blocked")}
-        if target not in SPECIAL_TARGETS:
-            proposal.setdefault("priority", project.find(items, target).get("priority", 0))
+        if "priority" not in proposal:
+            pool = items + added
+            base = project.find(items, target).get("priority", 0) if target not in SPECIAL_TARGETS else None
+            deps = [project.find(pool, d).get("priority", 0) for d in proposal.get("depends_on") or []
+                    if any(i.get("id") == d for i in pool)]
+            if deps:
+                proposal["priority"] = max([max(deps) + 1] + ([base] if base is not None else []))
+            elif base is not None:
+                proposal["priority"] = base
         if not str(proposal.get("origin", "")).startswith(("lens:", "round:")):
             proposal["origin"] = "round:%d" % round_no if target == "ROUND" else "lens:%s" % target
         new = project.new_item(proposal, items + added)
@@ -982,6 +993,44 @@ def _demote(body, levels=2):
     return re.sub(r"^(#+)", lambda m: "#" * min(6, len(m.group(1)) + levels), body, flags=re.M)
 
 
+def criterion_brief(criterion):
+    """Prose of a criterion for the judge, with every gate and question numbered."""
+    kept, skip = [], False
+    for line in criterion["body"].splitlines():
+        heading = re.match(r"^##\s+(.+?)\s*$", line)
+        if heading:
+            skip = heading.group(1).strip().lower() in ("gates", "questions", "changelog")
+            if skip:
+                continue
+        if skip or (criterion.get("plain") and re.match(r"^[-*]\s", line)):
+            continue
+        if criterion.get("plain") and re.match(r"^#\s", line):
+            continue
+        kept.append(line)
+    text = "\n".join(kept)
+    split = re.search(r"^##\s", text, re.M)
+    intro, rest = (text[:split.start()], text[split.start():]) if split else (text, "")
+    tidy = lambda chunk: re.sub(r"\n{3,}", "\n\n", _demote(chunk)).strip()
+    parts = [tidy(intro)] if tidy(intro) else []
+    if criterion["gates"]:
+        parts.append("Gates (a `no` fails the target):\n" + "\n".join(
+            "- [%s] %s" % (g["id"], g["text"]) for g in criterion["gates"]))
+    if criterion["questions"]:
+        parts.append("Questions:\n" + "\n".join(
+            "- [%s] (%s) %s" % (q["id"], q["severity"], q["text"]) for q in criterion["questions"]))
+    if tidy(rest):
+        parts.append(tidy(rest))
+    return "\n\n".join(parts)
+
+
+def previous_judgements(project, target):
+    path = project.judgements_dir / "index.jsonl"
+    if not path.exists():
+        return []
+    entries = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return [e for e in entries if e.get("target") == target]
+
+
 def verdict_skeleton(target, criteria):
     """A compact JSON skeleton: one line per answer."""
     lines = ["{", '  "target": "%s",' % target,
@@ -996,8 +1045,8 @@ def verdict_skeleton(target, criteria):
         lines.append("    ]}%s" % ("," if ci < len(criteria) - 1 else ""))
     lines += ["  ],",
               '  "proposed_items": [',
-              '    {"category": "...", "area": "...", "description": "one observable behavior",',
-              '     "steps": ["Step 1: ...", "Step 2: check ..."],',
+              '    {"category": "functional|style", "area": "...", "description": "one observable behavior",',
+              '     "steps": ["Step 1: ...", "Step 2: check ..."], "depends_on": [],',
               '     "origin": "lens:<criterion-id>#<question-id>", "rationale": "the evidence of the gap"}',
               "  ],",
               '  "criteria_proposals": [',
@@ -1018,7 +1067,8 @@ def judge_prompt(project, target):
              "Do not trust claims. Check everything yourself: read the code, run the commands, look at the screen.",
              "Do not change project files. The only file you write is the verdict file.", "",
              "Project root: `%s`. Spec: `%s`. Session notes and user requests: `%s`." % (project.root, spec, progress),
-             "Engine (read-only use): `%s status`, `%s list`, `%s show <id>`." % (engine, engine, engine), ""]
+             "Engine, for reading only: `%s <command>`. Useful commands: `status`, `list`, `show <id>`." % engine,
+             ""]
     if target == "PLAN":
         lines += ["## Target: the plan", "",
                   "Judge the plan in `%s` against the spec. Read the whole spec and the whole todo file." %
@@ -1030,10 +1080,17 @@ def judge_prompt(project, target):
                   ""]
     else:
         item = project.find(items, target)
+        shown = {k: v for k, v in item.items() if v not in (None, "", [], {}) and k != "judged"}
         lines += ["## Target: item %s" % target, "", "```json",
-                  json.dumps(item, indent=2, ensure_ascii=False), "```", "",
+                  json.dumps(shown, indent=2, ensure_ascii=False), "```", "",
                   "Its code commits: `git log --grep '^%s:'`. Run every step yourself." % target,
                   "Check the spec section in `source` too: the item must meet the spec, not only its steps.", ""]
+        earlier = previous_judgements(project, target)
+        if earlier:
+            lines += ["Earlier judgements of this item (check that their findings are fixed):"]
+            lines += ["- `%s`: %s%s" % (e["file"], e["verdict"], "; no: " + ", ".join(e["no"]) if e.get("no") else "")
+                      for e in earlier[-3:]]
+            lines.append("")
     lines += ["## Criteria", "",
               "Answer every gate and every question. `no` on a gate fails the target. "
               "`no` on a should-question is a gap: propose an item that closes it. "
@@ -1041,13 +1098,17 @@ def judge_prompt(project, target):
               "Evidence is concrete: a command and its output, file:line, or a screenshot path.", ""]
     for criterion in criteria:
         lines += ["### %s@%s — %s" % (criterion["id"], criterion["version"], criterion["title"]), "",
-                  _demote(criterion["body"]), ""]
+                  criterion_brief(criterion), ""]
     cap = project.config["judge"]["max_new_items"]
     lines += ["## Rules for proposed items", "",
               "- One observable behavior per item, with steps that check it.",
               "- Set origin to lens:<criterion-id>#<question-id>.",
-              "- Leave out priority to queue the item right after the target. Set a lower number only for urgent work.",
+              "- Set depends_on when the item cannot be checked before another item."
+              " Leave out priority: the engine queues the item after the target and after its dependencies."
+              " Set priority (see `list`) only to run it earlier.",
               "- Do not propose work that an existing item already covers. Read the todo file first.",
+              "- If an open item already covers a gap, still answer `no`, name that item id in the evidence,"
+              " and do not propose a duplicate.",
               "- A failed gate is fixed in the target itself. Propose items for gaps, not for failed gates%s." %
               ("" if target not in SPECIAL_TARGETS else ", unless the gap is missing work"),
               "- Propose at most %d items. Put the most valuable first." % cap if target not in SPECIAL_TARGETS
