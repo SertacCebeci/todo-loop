@@ -1393,6 +1393,35 @@ def cmd_criterion_planned(project, args):
     print("planned: %s" % ", ".join(ids))
 
 
+def area_matrix(project):
+    """For each area in the todo file: item count and the criteria that apply to its items."""
+    items = project.active(project.load_items())
+    criteria = [c for c in project.active_criteria() if "work" in (c["scope"]["phases"] or ["work"])]
+    general = {c["id"] for c in criteria if not any(c["scope"][k] for k in ("categories", "areas", "tags"))}
+    rows = {}
+    for item in items:
+        row = rows.setdefault(item.get("area") or "", {"items": 0, "criteria": set()})
+        row["items"] += 1
+        row["criteria"].update(c["id"] for c in criteria if criterion_applies(c, "work", item))
+    result = []
+    for area, row in sorted(rows.items()):
+        specific = sorted(row["criteria"] - general)
+        result.append({"area": area, "items": row["items"], "specific": specific,
+                       "general": sorted(row["criteria"] & general)})
+    return {"general": sorted(general), "areas": result}
+
+
+def cmd_areas(project, args):
+    data = area_matrix(project)
+    if args.json:
+        print_json(data)
+        return
+    print("every item: %s" % ", ".join(data["general"]))
+    for row in data["areas"]:
+        print("%-24s %3d items  %s" % (row["area"] or "(no area)", row["items"],
+                                       ", ".join(row["specific"]) or "-- only general criteria"))
+
+
 def cmd_confirm_plan(project, args):
     state = project.load_state()
     if not state.get("plan") or state["plan"].get("verdict") == "fail":
@@ -1621,6 +1650,10 @@ def build_parser():
     p.add_argument("ids", nargs="*")
     p.add_argument("--all", action="store_true", help="every criterion that next lists")
     p.set_defaults(func=cmd_criterion_planned)
+
+    p = sub.add_parser("areas", help="which criteria apply to each part (area) of the program")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_areas)
 
     sub.add_parser("confirm-plan", help="record that the user approved the plan").set_defaults(func=cmd_confirm_plan)
 

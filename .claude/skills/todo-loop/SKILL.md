@@ -28,6 +28,8 @@ take `--root <project>` before the command name; the default is the current fold
 - No `.todo-loop/` in the project: run `todo.py init --spec <spec file>`, then
   commit `todo-loop: init`. If the user names a folder of criteria, add
   `--criteria <dir>`; add `--no-defaults` if they want only their own.
+  Offer once to agree on criteria per part of the program
+  (`references/configure.md`). The defaults work if the user declines.
 - Otherwise: do the bearings step in `references/work-phase.md`.
 
 ## The loop
@@ -54,6 +56,12 @@ getting full. Follow "End the session cleanly" in `references/work-phase.md`.
 To run unattended across sessions, set `loop.confirm_plan` to `false` (or
 confirm once), then use `/loop /todo-loop continue`. Every stop action
 (`blocked`, `escalate`, `limit`, `done`) ends the loop and reports to the user.
+
+## When the user wants to configure
+
+"Configure", "set up the criteria", "use my criteria in <folder>", "what will
+the judge check?": follow `references/configure.md`. `todo.py areas` shows
+which criteria apply to each part of the program.
 
 ## When the user states what matters
 
@@ -100,6 +108,7 @@ in a git pre-commit hook.
 | `record-judgement <target> [--file F] [--dry-run]` | Apply a verdict. |
 | `confirm-plan` | Record the user's approval of the plan. |
 | `gaps [--min N]` | Questions answered `no` on N+ targets (default 2). |
+| `areas` | Each part of the program with the criteria that apply to it. |
 | `criterion-planned <id>… \| --all` | Record that the plan covers new or changed criteria. |
 | `criterion-new`, `criterion-override`, `criterion-bump` | Create, copy a default, version a criterion. |
 | `validate` | Check `todo.json` and all criteria. |
@@ -112,5 +121,6 @@ in a git pre-commit hook.
 - In the project: `todo.json`, `todo-progress.md`, `.todo-loop/config.json`,
   `.todo-loop/criteria/`, `.todo-loop/judgements/`, `.todo-loop/state.json`.
 
+Agree on criteria with the user: `references/configure.md`.
 Configuration keys and custom templates: `references/config.md`.
 Criterion file format: `references/criteria-format.md`.

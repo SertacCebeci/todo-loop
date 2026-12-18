@@ -182,6 +182,19 @@ class CriteriaTests(EngineTest):
         self.assertEqual({c["id"] for c in self.project.criteria_for("PLAN")}, {"plan-atomicity", "plan-coverage"})
         self.assertIn("product-satisfaction", {c["id"] for c in self.project.criteria_for("ROUND")})
 
+    def test_area_matrix(self):
+        self.write_criterion("auth.md", "---\nscope:\n  areas: [api/auth]\n---\n## Gates\n- Tokens expire\n")
+        self.add(item("login", area="api/auth"), item("list", area="cli/list"),
+                 item("readme", category="docs", area="docs"))
+        data = todo.area_matrix(self.project)
+        self.assertIn("core-correctness", data["general"])
+        rows = {r["area"]: r for r in data["areas"]}
+        self.assertEqual(rows["api/auth"]["specific"], ["api-contract", "auth", "edge-cases", "performance"])
+        self.assertEqual(rows["cli/list"]["specific"], ["cli-contract", "edge-cases"])
+        self.assertEqual(rows["docs"]["specific"], [])
+        out = self.run_cli("areas")
+        self.assertRegex(out, r"docs\s+1 items\s+-- only general criteria")
+
     def test_area_prefix_matches_by_segment(self):
         self.assertTrue(todo.area_matches("api", "api/auth"))
         self.assertTrue(todo.area_matches("api", "api"))
