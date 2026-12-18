@@ -1,0 +1,451 @@
+"""Tests for the todo-loop engine. Run: python3 -m unittest discover -s tests -v"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SCRIPT = REPO / ".claude" / "skills" / "todo-loop" / "scripts" / "todo.py"
+
+spec = importlib.util.spec_from_file_location("todo", SCRIPT)
+todo = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(todo)
+
+
+def item(description, **extra):
+    data = {"category": "functional", "area": "core", "description": description,
+            "steps": ["Step 1: do it", "Step 2: check it"], "origin": "spec"}
+    data.update(extra)
+    return data
+
+
+def all_yes(project, target):
+    """A verdict that answers yes to every applicable gate and question."""
+    return {
+        "target": target,
+        "criteria": [
+            {"id": c["id"], "answers": [{"q": q["id"], "answer": "yes", "evidence": "checked"}
+                                        for q in c["gates"] + c["questions"]]}
+            for c in project.criteria_for(target)
+        ],
+    }
+
+
+def set_answer(verdict, criterion_id, question_id, answer):
+    for entry in verdict["criteria"]:
+        if entry["id"] == criterion_id:
+            for a in entry["answers"]:
+                if a["q"] == question_id:
+                    a["answer"] = answer
+                    return verdict
+    raise KeyError((criterion_id, question_id))
+
+
+class EngineTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.run_cli("init", "--spec", "spec.md")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_cli(self, *argv, expect=0):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = todo.main(["--root", str(self.tmp)] + list(argv))
+        self.assertEqual(code, expect, "exit %s\nstdout: %s\nstderr: %s" % (code, out.getvalue(), err.getvalue()))
+        return out.getvalue() + err.getvalue()
+
+    @property
+    def project(self):
+        return todo.Project(self.tmp)
+
+    def add(self, *items):
+        self.run_cli("add", "--json", json.dumps(list(items)))
+
+    def judge(self, target, verdict):
+        return todo.record_judgement(self.project, target, verdict)
+
+    def pass_plan(self):
+        self.judge("PLAN", all_yes(self.project, "PLAN"))
+        self.run_cli("confirm-plan")
+
+    def next(self):
+        return self.project.next_action()
+
+    def write_criterion(self, name, text):
+        path = self.tmp / ".todo-loop" / "criteria" / name
+        path.write_text(text)
+        return path
+
+
+class InitAndAddTests(EngineTest):
+    def test_init_creates_files(self):
+        for rel in [".todo-loop/config.json", ".todo-loop/state.json", ".todo-loop/criteria/README.md",
+                    ".todo-loop/judgements/inbox", "todo.json", "todo-progress.md"]:
+            self.assertTrue((self.tmp / rel).exists(), rel)
+        self.assertEqual(json.loads((self.tmp / ".todo-loop/config.json").read_text())["spec"], "spec.md")
+        self.assertEqual(self.next()["action"], "plan")
+
+    def test_add_assigns_ids_defaults_and_priority(self):
+        self.add(item("first"), item("second", priority=50))
+        items = self.project.load_items()
+        self.assertEqual([i["id"] for i in items], ["T-001", "T-002"])
+        self.assertEqual(items[0]["priority"], 1)
+        self.assertEqual(items[1]["priority"], 50)
+        self.assertIs(items[0]["passes"], False)
+        self.assertIsNone(items[0]["judged"])
+        self.assertEqual(items[0]["verified_by"], [])
+        self.add(item("third"))
+        self.assertEqual(self.project.load_items()[2]["priority"], 51)
+
+    def test_add_rejects_engine_fields_and_bad_shape(self):
+        self.run_cli("add", "--json", json.dumps(item("x", passes=True)), expect=1)
+        self.run_cli("add", "--json", json.dumps({"category": "functional", "description": "no steps",
+                                                   "origin": "spec"}), expect=1)
+        self.run_cli("add", "--json", json.dumps(item("x", colour="red")), expect=1)
+        self.assertEqual(self.project.load_items(), [])
+
+    def test_add_respects_max_total_items(self):
+        config = self.tmp / ".todo-loop/config.json"
+        data = json.loads(config.read_text())
+        data["loop"]["max_total_items"] = 1
+        config.write_text(json.dumps(data))
+        self.add(item("one"))
+        self.run_cli("add", "--json", json.dumps(item("two")), expect=3)
+
+    def test_validate_catches_bad_references_and_cycles(self):
+        self.add(item("a"), item("b"))
+        items = self.project.load_items()
+        items[0]["depends_on"] = ["T-002"]
+        items[1]["depends_on"] = ["T-001"]
+        items[1]["superseded_by"] = "T-009"
+        errors = self.project.validate_items(items)
+        self.assertTrue(any("cycle" in e for e in errors))
+        self.assertTrue(any("T-009" in e for e in errors))
+
+
+class CriteriaTests(EngineTest):
+    def test_frontmatter_subset(self):
+        meta, body = todo.split_frontmatter(
+            "---\nid: x\nscope:\n  areas: [api, 'cli/x']\n  phases:\n    - work\n    - round\nversion: 2\n"
+            "flag: true\n---\nbody")
+        self.assertEqual(meta["scope"], {"areas": ["api", "cli/x"], "phases": ["work", "round"]})
+        self.assertEqual(meta["version"], 2)
+        self.assertIs(meta["flag"], True)
+        self.assertEqual(body, "body")
+
+    def test_defaults_load_and_validate(self):
+        self.run_cli("validate")
+        ids = set(self.project.all_criteria())
+        self.assertIn("core-correctness", ids)
+        self.assertIn("plan-coverage", ids)
+
+    def test_scope_matching_by_category_area_and_phase(self):
+        self.write_criterion("auth.md", "---\nid: auth\ntitle: Auth\nscope:\n  areas: [api/auth]\n"
+                                        "origin: user\nstatus: active\nversion: 1\n---\n## Gates\n- [G1] safe\n")
+        self.add(item("login", category="api", area="api/auth/login"), item("list", category="cli", area="cli"))
+        login = {c["id"] for c in self.project.criteria_for("T-001")}
+        listing = {c["id"] for c in self.project.criteria_for("T-002")}
+        self.assertIn("auth", login)
+        self.assertIn("api-contract", login)
+        self.assertNotIn("auth", listing)
+        self.assertIn("cli-contract", listing)
+        self.assertNotIn("plan-coverage", login)
+        self.assertEqual({c["id"] for c in self.project.criteria_for("PLAN")}, {"plan-atomicity", "plan-coverage"})
+        self.assertIn("product-satisfaction", {c["id"] for c in self.project.criteria_for("ROUND")})
+
+    def test_area_prefix_matches_by_segment(self):
+        self.assertTrue(todo.area_matches("api", "api/auth"))
+        self.assertTrue(todo.area_matches("api", "api"))
+        self.assertFalse(todo.area_matches("api", "apis"))
+
+    def test_project_overrides_default_and_disable(self):
+        self.run_cli("criterion-override", "security", "--origin", "user")
+        self.assertEqual(self.project.all_criteria()["security"]["origin"], "user")
+        config = self.tmp / ".todo-loop/config.json"
+        data = json.loads(config.read_text())
+        data["disable"] = ["maintainability"]
+        config.write_text(json.dumps(data))
+        self.assertNotIn("maintainability", {c["id"] for c in self.project.active_criteria()})
+
+    def test_bad_criterion_is_reported(self):
+        self.write_criterion("bad.md", "---\nid: bad\ntitle: Bad\norigin: robot\nstatus: active\nversion: 1\n---\n"
+                                       "## Questions\n- [Q1] (must) wrong place\n")
+        out = self.run_cli("validate", expect=1)
+        self.assertIn("origin must be", out)
+        self.assertIn("belongs under Gates", out)
+
+    def test_criterion_new_and_bump(self):
+        self.run_cli("criterion-new", "--id", "Fast Search", "--title", "Search is instant", "--origin", "user",
+                     "--areas", "search", "--gate", "Results show in under 200 ms",
+                     "--question", "Does typing feel instant?", "--source", "user message 2026-12-18")
+        criterion = self.project.all_criteria()["fast-search"]
+        self.assertEqual(criterion["scope"]["areas"], ["search"])
+        self.assertEqual(criterion["gates"][0]["id"], "G1")
+        self.run_cli("criterion-bump", "fast-search", "--note", "tighten to 100 ms")
+        self.assertEqual(self.project.all_criteria()["fast-search"]["version"], 2)
+        self.assertEqual(self.project.load_state()["criteria_log"][-1]["note"], "tighten to 100 ms")
+        self.run_cli("criterion-bump", "security", "--note", "x", expect=1)
+
+
+class LoopTests(EngineTest):
+    def test_plan_judge_confirm_flow(self):
+        self.add(item("a"))
+        self.assertEqual(self.next(), dict(self.next(), action="judge", target="PLAN"))
+        verdict = set_answer(all_yes(self.project, "PLAN"), "plan-coverage", "G1", "no")
+        verdict["criteria"][0]["answers"][0]["evidence"] = "section 3 has no item"
+        verdict["proposed_items"] = [item("covers section 3", origin="lens:plan-coverage#G1")]
+        result = self.judge("PLAN", verdict)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertEqual(result["added"], ["T-002"])
+        # Items the judge added do not count as a revision: the agent must look at the report first.
+        self.assertEqual(self.next()["action"], "revise-plan")
+        self.add(item("split of a"))
+        self.assertEqual(self.next()["action"], "judge")
+        self.judge("PLAN", set_answer(all_yes(self.project, "PLAN"), "plan-coverage", "G1", "no"))
+        self.assertEqual(self.next()["action"], "revise-plan")
+        self.add(item("fix"))
+        self.judge("PLAN", all_yes(self.project, "PLAN"))
+        self.assertEqual(self.next()["action"], "confirm-plan")
+        self.run_cli("confirm-plan")
+        self.assertEqual(self.next()["action"], "work")
+
+    def test_plan_escalates_after_max_failures(self):
+        self.add(item("a"))
+        for n in range(3):
+            self.add(item("revision %d" % n))
+            self.judge("PLAN", set_answer(all_yes(self.project, "PLAN"), "plan-coverage", "G1", "no"))
+        self.assertEqual(self.next()["action"], "escalate")
+
+    def test_full_loop_to_done(self):
+        self.add(item("a", priority=2), item("b", priority=1))
+        self.pass_plan()
+        nxt = self.next()
+        self.assertEqual((nxt["action"], nxt["target"]), ("work", "T-002"))
+        self.run_cli("mark", "T-002", "--passes", "true", expect=1)  # evidence required
+        self.run_cli("mark", "T-002", "--passes", "true", "--evidence", "pytest -k b")
+        self.assertEqual(self.next(), dict(self.next(), action="judge", targets=["T-002"]))
+        self.assertEqual(self.judge("T-002", all_yes(self.project, "T-002"))["verdict"], "satisfied")
+        self.assertEqual(self.next()["target"], "T-001")
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "manual run")
+        self.judge("T-001", all_yes(self.project, "T-001"))
+        self.assertEqual(self.next(), dict(self.next(), action="judge", target="ROUND", round=1))
+        round_verdict = all_yes(self.project, "ROUND")
+        round_verdict["proposed_items"] = [item("polish onboarding")]
+        result = self.judge("ROUND", round_verdict)
+        self.assertEqual(result["added"], ["T-003"])
+        self.assertEqual(self.project.find(self.project.load_items(), "T-003")["origin"], "round:1")
+        self.assertEqual(self.next()["target"], "T-003")
+        self.run_cli("mark", "T-003", "--passes", "true", "--evidence", "screenshot.png")
+        self.judge("T-003", all_yes(self.project, "T-003"))
+        self.assertEqual(self.next()["action"], "judge")  # round 2, because round 1 added items
+        self.judge("ROUND", all_yes(self.project, "ROUND"))
+        self.assertEqual(self.next()["action"], "done")
+
+    def test_gate_fail_reopens_and_gap_adds_capped_items(self):
+        self.add(item("a", priority=5))
+        self.pass_plan()
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        verdict = set_answer(all_yes(self.project, "T-001"), "core-correctness", "G1", "no")
+        verdict["criteria"] = [dict(e, answers=[dict(a, evidence="") for a in e["answers"]])
+                               for e in verdict["criteria"]]
+        self.assertRaises(todo.TodoError, self.judge, "T-001", verdict)  # failed gate without evidence
+        verdict = set_answer(all_yes(self.project, "T-001"), "core-correctness", "G1", "no")
+        verdict["criteria"] = [dict(e, answers=[dict(a, evidence="step 2 fails") for a in e["answers"]])
+                               for e in verdict["criteria"]]
+        self.assertEqual(self.judge("T-001", verdict)["verdict"], "fail")
+        a = self.project.find(self.project.load_items(), "T-001")
+        self.assertFalse(a["passes"])
+        self.assertEqual(self.next()["target"], "T-001")
+
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "fixed")
+        verdict = set_answer(all_yes(self.project, "T-001"), "edge-cases", "Q1", "no")
+        verdict["proposed_items"] = [item("edge %d" % n) for n in range(5)]
+        result = self.judge("T-001", verdict)
+        self.assertEqual(result["verdict"], "gap")
+        self.assertEqual(len(result["added"]), 3)
+        self.assertEqual(result["overflow"], 2)
+        items = self.project.load_items()
+        self.assertTrue(items[0]["passes"])
+        self.assertEqual(items[1]["origin"], "lens:T-001")
+        self.assertEqual(items[1]["priority"], 5)
+        self.assertTrue(items[1]["source"].startswith(".todo-loop/judgements/T-001."))
+        report = (self.tmp / result["report"]).read_text()
+        self.assertIn("not added (cap reached)", report)
+
+    def test_verdict_must_answer_every_gate_and_only_known_ones(self):
+        self.add(item("a"))
+        verdict = all_yes(self.project, "T-001")
+        verdict["criteria"][0]["answers"].pop(0)
+        self.assertRaises(todo.TodoError, self.judge, "T-001", verdict)
+        verdict = all_yes(self.project, "T-001")
+        verdict["criteria"].append({"id": "made-up", "answers": []})
+        self.assertRaises(todo.TodoError, self.judge, "T-001", verdict)
+
+    def test_blocked_verdict_and_blocked_action(self):
+        self.add(item("a"), item("b", depends_on=["T-001"]))
+        self.pass_plan()
+        verdict = all_yes(self.project, "T-001")
+        verdict["blocked"] = "server does not start"
+        self.assertEqual(self.judge("T-001", verdict)["verdict"], "blocked")
+        nxt = self.next()
+        self.assertEqual(nxt["action"], "blocked")
+        self.assertEqual(nxt["waiting"], ["T-002"])
+        self.run_cli("mark", "T-001", "--unblock")
+        self.assertEqual(self.next()["target"], "T-001")
+
+    def test_criterion_change_makes_items_stale(self):
+        self.add(item("a"))
+        self.pass_plan()
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        self.judge("T-001", all_yes(self.project, "T-001"))
+        self.assertEqual(self.next()["action"], "judge")  # ROUND
+        self.run_cli("criterion-new", "--id", "tone", "--title", "Friendly tone", "--origin", "user",
+                     "--question", "Are messages friendly?")
+        nxt = self.next()
+        self.assertEqual((nxt["action"], nxt.get("targets")), ("judge", ["T-001"]))
+        self.judge("T-001", all_yes(self.project, "T-001"))
+        self.assertEqual(self.next().get("target"), "ROUND")
+
+    def test_supersede_and_dependency_resolution(self):
+        self.add(item("old"), item("needs old", depends_on=["T-001"]), item("new"))
+        self.pass_plan()
+        self.run_cli("supersede", "T-001", "T-003")
+        groups = self.project.classify(self.project.load_items())
+        self.assertEqual([i["id"] for i in groups["superseded"]], ["T-001"])
+        self.assertEqual([i["id"] for i in groups["waiting"]], ["T-002"])
+        self.run_cli("mark", "T-003", "--passes", "true", "--evidence", "x")
+        groups = self.project.classify(self.project.load_items())
+        self.assertEqual([i["id"] for i in groups["ready"]], ["T-002"])
+        self.run_cli("supersede", "T-003", "T-001", expect=1)
+
+    def test_round_fail_without_items_escalates_and_max_rounds_limits(self):
+        self.add(item("a"))
+        self.pass_plan()
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        self.judge("T-001", all_yes(self.project, "T-001"))
+        verdict = set_answer(all_yes(self.project, "ROUND"), "product-satisfaction", "G1", "no")
+        self.judge("ROUND", verdict)
+        self.assertEqual(self.next()["action"], "escalate")
+        config = self.tmp / ".todo-loop/config.json"
+        data = json.loads(config.read_text())
+        data["loop"]["max_rounds"] = 1
+        config.write_text(json.dumps(data))
+        self.add(item("more"))
+        self.run_cli("mark", "T-002", "--passes", "true", "--evidence", "x")
+        self.judge("T-002", all_yes(self.project, "T-002"))
+        self.assertEqual(self.next()["action"], "limit")
+
+    def test_prompt_lists_every_applicable_question(self):
+        self.add(item("a", category="cli", area="cli"))
+        text = self.run_cli("prompt", "T-001")
+        for criterion in self.project.criteria_for("T-001"):
+            self.assertIn("%s@%s" % (criterion["id"], criterion["version"]), text)
+        self.assertIn(".todo-loop/judgements/inbox/T-001.json", text)
+
+    def test_record_from_inbox_and_cleanup(self):
+        self.add(item("a"))
+        self.pass_plan()
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        inbox = self.tmp / ".todo-loop/judgements/inbox/T-001.json"
+        inbox.write_text(json.dumps(all_yes(self.project, "T-001")))
+        self.run_cli("record-judgement", "T-001", "--dry-run")
+        self.assertTrue(inbox.exists())
+        self.assertIsNone(self.project.load_items()[0]["judged"])
+        self.run_cli("record-judgement", "T-001")
+        self.assertFalse(inbox.exists())
+        self.assertEqual(self.project.load_items()[0]["judged"]["verdict"], "satisfied")
+
+
+class AppendOnlyTests(EngineTest):
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.tmp)] + list(args), check=True, capture_output=True)
+
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.com")
+        self.git("config", "user.name", "test")
+        self.add(item("a"), item("b"))
+        self.run_cli("criterion-new", "--id", "tone", "--title", "Tone", "--origin", "user", "--question", "Friendly?")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+
+    def edit_items(self, change):
+        path = self.tmp / "todo.json"
+        items = json.loads(path.read_text())
+        change(items)
+        path.write_text(json.dumps(items))
+
+    def test_mutable_changes_and_appends_pass(self):
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x", "--priority", "9")
+        self.add(item("c"))
+        self.run_cli("check-append-only")
+
+    def test_removal_reorder_and_edit_fail(self):
+        self.edit_items(lambda items: items.pop(0))
+        self.assertIn("T-001 was removed", self.run_cli("check-append-only", expect=1))
+        self.git("checkout", "--", "todo.json")
+        self.edit_items(lambda items: items.reverse())
+        self.assertIn("moved", self.run_cli("check-append-only", expect=1))
+        self.git("checkout", "--", "todo.json")
+        self.edit_items(lambda items: items[1].update(description="changed"))
+        self.assertIn("immutable field 'description'", self.run_cli("check-append-only", expect=1))
+
+    def test_criteria_edit_needs_version_bump_and_no_delete(self):
+        path = self.tmp / ".todo-loop/criteria/tone.md"
+        path.write_text(path.read_text().replace("Friendly?", "Friendly and short?"))
+        self.assertIn("version stayed", self.run_cli("check-append-only", expect=1))
+        self.run_cli("criterion-bump", "tone", "--note", "shorter")
+        self.run_cli("check-append-only")
+        path.unlink()
+        self.assertIn("was deleted", self.run_cli("check-append-only", expect=1))
+
+    def test_staged_mode_and_hook(self):
+        self.edit_items(lambda items: items.pop())
+        self.git("add", "todo.json")
+        self.run_cli("check-append-only", "--staged", expect=1)
+        self.run_cli("install-hook")
+        result = subprocess.run(["git", "-C", str(self.tmp), "commit", "-q", "-m", "bad"], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("was removed", result.stdout + result.stderr)
+
+
+class TemplateTests(unittest.TestCase):
+    def test_example_matches_schema(self):
+        root = SCRIPT.parent.parent / "templates" / "todo"
+        schema = json.loads((root / "schema.json").read_text())
+        example = json.loads((root / "example.json").read_text())
+        self.assertEqual(todo.schema_errors(example, schema), [])
+        self.assertEqual(set(schema["items"]["x-mutable"]), set(todo.ENGINE_MUTABLE))
+
+    def test_custom_template_can_add_fields(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            template = tmp / "tpl"
+            template.mkdir()
+            schema = json.loads((SCRIPT.parent.parent / "templates/todo/schema.json").read_text())
+            schema["items"]["properties"]["estimate"] = {"type": "integer", "default": 1}
+            (template / "schema.json").write_text(json.dumps(schema))
+            (tmp / ".todo-loop").mkdir()
+            (tmp / ".todo-loop/config.json").write_text(json.dumps({"template": str(template)}))
+            project = todo.Project(tmp)
+            new = project.new_item(item("x", estimate=3), [])
+            project.save_items([new])
+            self.assertEqual(project.load_items()[0]["estimate"], 3)
+            del schema["items"]["properties"]["judged"]
+            (template / "schema.json").write_text(json.dumps(schema))
+            self.assertRaises(todo.TodoError, lambda: todo.Project(tmp).schema)
+        finally:
+            shutil.rmtree(tmp)
+
+
+if __name__ == "__main__":
+    unittest.main()
