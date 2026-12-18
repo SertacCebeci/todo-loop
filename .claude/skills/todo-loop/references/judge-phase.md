@@ -25,8 +25,9 @@ For each target:
 5. If the engine rejects the verdict (missing gate, unknown question), send
    the error to the same judge and ask for a fixed file.
 6. Commit: `todo-loop: judge T-012 (gap, +2 items)`.
-7. Run `todo.py gaps`. A question that fails on two or more items is a
-   candidate for a new or sharper criterion (see evolve.md).
+7. Run `todo.py gaps --uncovered`. A question that fails on two or more items,
+   with no open item working on it, is a candidate for a new or sharper
+   criterion (see evolve.md).
 
 ## Verdicts
 

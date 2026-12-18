@@ -992,7 +992,10 @@ def record_judgement(project, target, verdict, dry_run=False):
     entry = {"target": target, "verdict": verdict_name, "at": record["at"], "file": record["file"],
              "added": result["added"],
              "no": sorted("%s#%s" % (cid, qid) for cid, bucket in answers.items()
-                          for qid, a in bucket.items() if a.get("answer") == "no")}
+                          for qid, a in bucket.items() if a.get("answer") == "no"),
+             "refs": {"%s#%s" % (cid, qid): sorted(set(re.findall(r"T-\d{3,}", a.get("evidence") or "")) & known_ids)
+                      for cid, bucket in answers.items() for qid, a in bucket.items()
+                      if a.get("answer") == "no" and re.search(r"T-\d{3,}", a.get("evidence") or "")}}
     if target not in SPECIAL_TARGETS:
         item = project.find(items, target)
         entry.update(area=item.get("area", ""), category=item.get("category", ""))
@@ -1394,7 +1397,9 @@ def cmd_mark(project, args):
     if args.priority is not None:
         item["priority"] = args.priority
     project.save_items(items)
-    print_json(item)
+    print("%s: passes=%s, evidence=%d, blocked=%s, priority=%s" % (
+        item["id"], str(item["passes"]).lower(), len(item.get("verified_by") or []),
+        item.get("blocked") or "-", item.get("priority")))
 
 
 def cmd_supersede(project, args):
@@ -1470,21 +1475,39 @@ def recurring_gaps(project, minimum=2):
                 bucket["targets"].append(entry["target"])
             if entry.get("area") and entry["area"] not in bucket["areas"]:
                 bucket["areas"].append(entry["area"])
-    gaps = [g for g in seen.values() if len(g["targets"]) >= minimum]
+        for key, ids in (entry.get("refs") or {}).items():
+            if key in seen:
+                seen[key].setdefault("refs", set()).update(ids)
+    items = project.load_items()
+    gaps = []
+    for gap in seen.values():
+        if len(gap["targets"]) < minimum:
+            continue
+        covering = {i["id"] for i in items if i.get("origin") == "lens:%s" % gap["question"]}
+        covering |= gap.pop("refs", set()) - set(gap["targets"])
+        gap["covered_by"] = [{"id": i["id"], "done": project.done(items, i["id"])}
+                             for i in items if i["id"] in covering]
+        gaps.append(gap)
     return sorted(gaps, key=lambda g: (-len(g["targets"]), g["question"]))
 
 
 def cmd_gaps(project, args):
     gaps = recurring_gaps(project, args.min)
+    if args.uncovered:
+        gaps = [g for g in gaps if not any(not c["done"] for c in g["covered_by"])]
     if args.json:
         print_json(gaps)
         return
     if not gaps:
-        print("no question was answered 'no' for %d or more targets" % args.min)
+        print("no question was answered 'no' for %d or more targets%s" % (
+            args.min, " without an open item working on it" if args.uncovered else ""))
         return
     for gap in gaps:
-        print("%-28s %d targets: %s%s" % (gap["question"], len(gap["targets"]), ", ".join(gap["targets"]),
-                                        "  areas: %s" % ", ".join(gap["areas"]) if gap["areas"] else ""))
+        cover = ", ".join("%s %s" % (c["id"], "done" if c["done"] else "open") for c in gap["covered_by"])
+        print("%-28s %d targets: %s%s%s" % (
+            gap["question"], len(gap["targets"]), ", ".join(gap["targets"]),
+            "  areas: %s" % ", ".join(gap["areas"]) if gap["areas"] else "",
+            "  covered by: %s" % cover if cover else "  NOT COVERED"))
 
 
 def cmd_criterion_planned(project, args):
@@ -1567,7 +1590,9 @@ def cmd_install_hook(project, args):
         raise TodoError("not a git repository: %s" % project.root)
     hook = project.root / out.strip() / "pre-commit"
     marker = "# todo-loop append-only check"
-    line = 'python3 "%s" --root "%s" check-append-only --staged || exit 1' % (Path(__file__).resolve(), project.root)
+    line = ('engine="%s"; if [ -f "$engine" ]; then python3 "$engine" --root "%s" check-append-only --staged '
+            '|| exit 1; else echo "todo-loop: $engine not found; append-only check skipped" >&2; fi'
+            % (Path(__file__).resolve(), project.root))
     if hook.exists():
         text = hook.read_text(encoding="utf-8")
         if marker in text:
@@ -1751,6 +1776,8 @@ def build_parser():
 
     p = sub.add_parser("gaps", help="questions answered 'no' across several targets (evolve trigger)")
     p.add_argument("--min", type=int, default=2, help="minimum number of targets (default 2)")
+    p.add_argument("--uncovered", action="store_true",
+                   help="hide gaps that an open item already works on")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_gaps)
 

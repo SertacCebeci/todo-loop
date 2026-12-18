@@ -499,7 +499,11 @@ class LoopTests(EngineTest):
         self.assertEqual([g["question"] for g in gaps], ["edge-cases#Q2"])
         self.assertEqual(gaps[0]["targets"], ["T-001", "T-002"])
         self.assertEqual(gaps[0]["areas"], ["ui/editor", "ui/list"])
-        self.assertIn("edge-cases#Q2", self.run_cli("gaps"))
+        self.assertIn("NOT COVERED", self.run_cli("gaps"))
+        self.add(item("boundary values everywhere", origin="lens:edge-cases#Q2"))
+        gaps = todo.recurring_gaps(self.project)
+        self.assertEqual(gaps[0]["covered_by"], [{"id": "T-004", "done": False}])
+        self.assertIn("no question", self.run_cli("gaps", "--uncovered"))
 
     def test_report_starts_with_findings(self):
         self.add(item("a"))

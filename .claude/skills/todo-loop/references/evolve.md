@@ -62,8 +62,10 @@ add its id to `disable` in the config.
 Do it only when one of these is true:
 
 - The judge reported the same kind of gap on two or more items. Check with
-  `todo.py gaps` after each judgement: it lists every question answered `no`
-  on two or more targets, with their areas.
+  `todo.py gaps --uncovered` after each judgement: it lists every question
+  answered `no` on two or more targets that no open item is working on.
+  A gap that an open item covers is already handled; it becomes a criterion
+  candidate only if it comes back on new items after that item is done.
 - The judge sent a `criteria_proposals` entry that fits the user's goals.
 - You found a part of the program that no criterion covers, and the spec or
   the user shows what good looks like there.

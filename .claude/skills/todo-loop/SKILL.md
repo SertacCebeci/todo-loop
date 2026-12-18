@@ -68,8 +68,9 @@ which criteria apply to each part of the program.
 "This is important to me", "done means…", "the judge should ask…": turn it
 into a criterion now, before you continue. See `references/evolve.md`.
 
-After each judgement, run `todo.py gaps`. A question that fails on two or more
-items means a criterion is missing or too weak.
+After each judgement, run `todo.py gaps --uncovered`. A question that fails on
+two or more items, with no open item working on it, means a criterion is
+missing or too weak.
 
 ## Rules that never change
 
@@ -107,7 +108,7 @@ in a git pre-commit hook.
 | `prompt <target>` | The judge brief. |
 | `record-judgement <target> [--file F] [--dry-run]` | Apply a verdict. |
 | `confirm-plan` | Record the user's approval of the plan. |
-| `gaps [--min N]` | Questions answered `no` on N+ targets (default 2). |
+| `gaps [--min N] [--uncovered]` | Questions answered `no` on N+ targets (default 2), with the items that cover them. |
 | `areas` | Each part of the program with the criteria that apply to it. |
 | `criterion-planned <id>… \| --all` | Record that the plan covers new or changed criteria. |
 | `criterion-new`, `criterion-override`, `criterion-bump` | Create, copy a default, version a criterion. |
