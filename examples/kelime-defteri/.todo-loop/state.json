@@ -1,18 +1,16 @@
 {
   "plan": {
-    "verdict": "fail",
+    "verdict": "gap",
     "criteria": {
-      "plan-atomicity": "1:b8062f63",
-      "plan-coverage": "2:8669208b"
+      "plan-atomicity": "2:049eefb5",
+      "plan-coverage": "3:93132f9a"
     },
     "round": 0,
-    "at": "2026-12-18T09:47:08+00:00",
-    "file": ".todo-loop/judgements/PLAN.1.md",
-    "runs": 1,
-    "todo_hash": "195e1e0115ad",
-    "unaddressed": [
-      "plan-atomicity#G1"
-    ],
+    "at": "2026-12-18T09:53:25+00:00",
+    "file": ".todo-loop/judgements/PLAN.2.md",
+    "runs": 2,
+    "todo_hash": "e1284a3de510",
+    "unaddressed": [],
     "confirmed": false
   },
   "rounds": [],

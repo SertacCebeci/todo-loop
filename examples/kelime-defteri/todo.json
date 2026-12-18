@@ -993,5 +993,132 @@
     "blocked": null,
     "verified_by": [],
     "judged": null
+  },
+  {
+    "id": "T-041",
+    "category": "style",
+    "area": "ui/disa-aktar",
+    "description": "All visible text on the exported page (title, column headers, search box label and placeholder) is Turkish",
+    "steps": [
+      "Step 1: add elma apple with --ornek \"Bir elma ye.\"",
+      "Step 2: run `./kelime disa-aktar /tmp/tr-metin.html` and check exit 0",
+      "Step 3: open the page in a browser and take a screenshot; check the title, the four column headers (for example Kelime, Anlam, Örnek, İstatistik) and the search box label or placeholder (for example Ara) are Turkish",
+      "Step 4: run `grep -iwE 'word|meaning|example|search|stats|score' /tmp/tr-metin.html` and check that it finds no visible English text (identifiers in CSS/JS are allowed)"
+    ],
+    "passes": false,
+    "priority": 221,
+    "depends_on": [
+      "T-024",
+      "T-026"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q5",
+    "source": ".todo-loop/judgements/PLAN.2.md",
+    "rationale": "spec Komutlar: 'Tüm mesajlar Türkçe'. The rule is checked for help and CLI errors (T-002, T-004, T-005, T-033, T-034) but T-024..T-027 never check the language of the page text, and English headers/placeholder are a likely default.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-042",
+    "category": "functional",
+    "area": "cli/liste",
+    "description": "`kelime liste` sorts words that start with a capital letter by Turkish alphabet order too, without a crash",
+    "steps": [
+      "Step 1: with a new KELIME_DOSYA add `elma`, `Çilek`, `İnek`, `ılık`, `Ceviz`, `şeker` (any meanings)",
+      "Step 2: run `./kelime liste` and check exit 0 and no traceback",
+      "Step 3: check the order is Ceviz, Çilek, elma, ılık, İnek, şeker (case-insensitive Turkish order: c < ç < e < ı < i < ş)"
+    ],
+    "passes": false,
+    "priority": 101,
+    "depends_on": [
+      "T-012"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q5",
+    "source": ".todo-loop/judgements/PLAN.2.md",
+    "rationale": "The spec states Turkish case rules once (ekle) and Turkish alphabet order for liste. T-012 step 1 adds only lowercase words, so a collation table of lowercase letters passes T-012 but raises ValueError or puts capitals first for real input such as proper nouns.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-043",
+    "category": "functional",
+    "area": "data/depo",
+    "description": "When the notebook file cannot be saved (its folder does not exist), `kelime ekle` prints a Turkish error that names the path on stderr and exits 1 with no traceback",
+    "steps": [
+      "Step 1: run `KELIME_DOSYA=/tmp/kd-yok-klasor/defter.json ./kelime ekle elma apple >out.txt 2>err.txt; echo $?` (make sure /tmp/kd-yok-klasor does not exist)",
+      "Step 2: check the exit code is 1 and out.txt is empty (no `Eklendi:` line)",
+      "Step 3: check err.txt is a one-line Turkish message that contains /tmp/kd-yok-klasor/defter.json and has no 'Traceback'",
+      "Step 4: check /tmp/kd-yok-klasor was not created and no temp file is left behind"
+    ],
+    "passes": false,
+    "priority": 71,
+    "depends_on": [
+      "T-007",
+      "T-009"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.2.md",
+    "rationale": "spec Komutlar: errors go to stderr with exit 1. T-007 writes a temp file in the notebook's folder; if that folder is missing, tempfile/os.replace raise FileNotFoundError. T-033 covers this failure only for disa-aktar; no item covers it for saving the notebook (ekle, sil, quiz all save).",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-044",
+    "category": "functional",
+    "area": "data/depo",
+    "description": "A notebook file that is valid JSON but not a notebook (`42`, `null`, `\"metin\"`) gives `Defter dosyası okunamadı: <yol>`, exit code 1, no traceback, and the file is left unchanged",
+    "steps": [
+      "Step 1: write `42` to $KELIME_DOSYA and note its checksum",
+      "Step 2: run `./kelime liste 2>err.txt; echo $?` and check exit 1, `Defter dosyası okunamadı: <yol>` on stderr and no 'Traceback'",
+      "Step 3: run `./kelime ekle a b` and check exit 1 and the same message",
+      "Step 4: repeat steps 2-3 with the file content `null` and `\"metin\"`",
+      "Step 5: check the checksum is unchanged after each run"
+    ],
+    "passes": false,
+    "priority": 61,
+    "depends_on": [
+      "T-008"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.2.md",
+    "rationale": "T-008 checks only text that json.load rejects (`{bozuk`). JSON that parses but has the wrong shape passes json.load and then fails with AttributeError/TypeError tracebacks, and an ekle could then overwrite the user's file. The spec requires the 'Defter dosyası okunamadı' error and 'dosyaya dokunulmaz' for a bad notebook file.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-045",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "Each quiz question is a Turkish prompt that names the word (for example `elma ne demek?`)",
+    "steps": [
+      "Step 1: with a new KELIME_DOSYA add only elma apple",
+      "Step 2: run `printf 'apple\\n' | ./kelime quiz --adet 1 >out.txt; echo $?` and check exit 0",
+      "Step 3: check the question line in out.txt contains `elma` and is Turkish",
+      "Step 4: check out.txt has no English prompt words (`grep -iwE 'meaning|answer|score|question|correct|wrong' out.txt` finds nothing)"
+    ],
+    "passes": false,
+    "priority": 161,
+    "depends_on": [
+      "T-039"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q5",
+    "source": ".todo-loop/judgements/PLAN.2.md",
+    "rationale": "spec Komutlar: 'Tüm mesajlar Türkçe'. T-039 and T-040 check which words are asked and the `Skor:` line, but no item checks the language of the question prompt or the per-answer feedback.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
   }
 ]
