@@ -1,5 +1,20 @@
 {
-  "plan": null,
+  "plan": {
+    "verdict": "fail",
+    "criteria": {
+      "plan-atomicity": "1:b8062f63",
+      "plan-coverage": "2:8669208b"
+    },
+    "round": 0,
+    "at": "2026-12-18T09:47:08+00:00",
+    "file": ".todo-loop/judgements/PLAN.1.md",
+    "runs": 1,
+    "todo_hash": "195e1e0115ad",
+    "unaddressed": [
+      "plan-atomicity#G1"
+    ],
+    "confirmed": false
+  },
   "rounds": [],
   "criteria_log": [],
   "planned_criteria": {}

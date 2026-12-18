@@ -685,5 +685,229 @@
     "blocked": null,
     "verified_by": [],
     "judged": null
+  },
+  {
+    "id": "T-029",
+    "category": "functional",
+    "area": "core",
+    "description": "The program runs on Python 3.9 and imports only standard-library modules (no install step)",
+    "steps": [
+      "Step 1: list every import in kelime and the kelime/ package (for example `grep -rhoE '^(from|import) [a-zA-Z_.]+' kelime kelime/ | sort -u`)",
+      "Step 2: check each top-level module is in sys.stdlib_module_names of a newer Python, or is the project's own package",
+      "Step 3: run `python3 -I -S -c 'import sys; print(sys.version)'` and check it is 3.9.x, or use a 3.9 interpreter",
+      "Step 4: with that interpreter run `python3 -m unittest discover -s tests` and `./kelime --help` and check both exit 0",
+      "Step 5: check that no requirements.txt or setup step is needed to run"
+    ],
+    "passes": false,
+    "priority": 21,
+    "depends_on": [
+      "T-002"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#G2",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "spec.md Teknoloji: 'Python 3.9+, yalnızca standart kütüphane. Kurulum gerektirmez.' No item checks this. T-001 and T-003 check only the test command and the module entry point.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-030",
+    "category": "style",
+    "area": "ui/disa-aktar",
+    "description": "The exported page declares UTF-8 and lang=\"tr\", and Turkish letters show correctly when the file is opened from disk",
+    "steps": [
+      "Step 1: add `ığdır` with meaning `şçöüĞİ` and example `Işık söndü.`",
+      "Step 2: run `./kelime disa-aktar /tmp/tr.html`",
+      "Step 3: check the file contains `<meta charset=\"utf-8\">` (any case) and `<html lang=\"tr\">`",
+      "Step 4: open file:///tmp/tr.html in a browser, take a screenshot, check all Turkish letters show correctly with no broken characters"
+    ],
+    "passes": false,
+    "priority": 201,
+    "depends_on": [
+      "T-024"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q2",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "The whole product is Turkish and the page is opened as a local file. Without a charset declaration some browsers decode file:// pages as windows-1252. No item checks encoding.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-031",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "Quiz answer matching uses Turkish case rules: `IŞIK` is correct for the meaning `ışık`, and `İP` is correct for `ip`",
+    "steps": [
+      "Step 1: add only `light` with meaning `ışık`",
+      "Step 2: run `printf 'IŞIK\\n' | ./kelime quiz --adet 1` and check `Skor: 1/1`",
+      "Step 3: replace it with only `rope` meaning `ip`, run `printf 'İP\\n' | ./kelime quiz --adet 1` and check `Skor: 1/1`"
+    ],
+    "passes": false,
+    "priority": 171,
+    "depends_on": [
+      "T-019"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "The spec says answers are compared 'harf duyarsız' for a Turkish user. T-019 checks only ASCII `APPLE`, and str.lower() turns `IŞIK` into `işık`, so the answer is marked wrong.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-032",
+    "category": "functional",
+    "area": "cli/liste",
+    "description": "`kelime liste --ara` matches with Turkish case rules: `--ara ILIK` finds `ılık` and `--ara İSTEK` finds `istek`",
+    "steps": [
+      "Step 1: add ılık lukewarm and istek wish",
+      "Step 2: run `./kelime liste --ara ILIK` and check only ılık is shown",
+      "Step 3: run `./kelime liste --ara İSTEK` and check only istek is shown"
+    ],
+    "passes": false,
+    "priority": 121,
+    "depends_on": [
+      "T-014"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "T-011 applies Turkish I/ı, İ/i rules to ekle, but T-014 checks only ASCII `AP`. Search with a plain str.lower() fails for Turkish dotted and dotless i.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-033",
+    "category": "functional",
+    "area": "cli/disa-aktar",
+    "description": "`kelime disa-aktar` to a path that cannot be written prints a Turkish error on stderr and exits 1 with no traceback",
+    "steps": [
+      "Step 1: add one word",
+      "Step 2: run `./kelime disa-aktar /yok/klasor/defter.html 2>err.txt; echo $?`",
+      "Step 3: check exit code 1, empty stdout, and a one-line Turkish message in err.txt that names the path",
+      "Step 4: check err.txt has no 'Traceback'"
+    ],
+    "passes": false,
+    "priority": 201,
+    "depends_on": [
+      "T-024"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "The spec requires errors on stderr with exit 1. The four disa-aktar items (T-024..T-027) cover only the happy path. The area is cli/disa-aktar so that the cli-contract lens applies (scope areas:[cli], prefix match at todo.py:338).",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-034",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "`kelime quiz --adet` with 0, a negative number or a non-number exits 2 with a Turkish usage message on stderr",
+    "steps": [
+      "Step 1: add two words",
+      "Step 2: run `./kelime quiz --adet 0`, `--adet -3` and `--adet beş`",
+      "Step 3: check each exits 2, writes nothing to stdout and prints a Turkish message on stderr",
+      "Step 4: check the notebook file is unchanged"
+    ],
+    "passes": false,
+    "priority": 161,
+    "depends_on": [
+      "T-018"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "The spec defines exit 2 for wrong usage. T-004 checks only unknown command and missing argument. No item checks invalid --adet values.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-035",
+    "category": "functional",
+    "area": "cli/quiz",
+    "description": "When stdin ends before all questions are answered, the quiz stops without a traceback and prints `Skor: x/y` for the y questions that were answered",
+    "steps": [
+      "Step 1: add three words",
+      "Step 2: run `printf 'a\\n' | ./kelime quiz --adet 3; echo $?`",
+      "Step 3: check there is no traceback, the last line is `Skor: 0/1`, and the exit code is 0",
+      "Step 4: check only the one answered word has a new wrong count in the file"
+    ],
+    "passes": false,
+    "priority": 181,
+    "depends_on": [
+      "T-020"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "The quiz reads stdin. All quiz items give exactly enough answers, so input() raising EOFError is not planned.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-036",
+    "category": "functional",
+    "area": "cli/sil",
+    "description": "`kelime sil` finds the word with the same Turkish case rules as ekle: `sil ELMA` removes `elma`",
+    "steps": [
+      "Step 1: add elma apple and ılık lukewarm",
+      "Step 2: run `./kelime sil ELMA` and check exit 0 and `Silindi: ...`",
+      "Step 3: run `./kelime sil ILIK` and check ılık is removed",
+      "Step 4: check the file holds no words"
+    ],
+    "passes": false,
+    "priority": 141,
+    "depends_on": [
+      "T-016",
+      "T-011"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "ekle treats ELMA and elma as one word (T-011). If sil matches exactly, `sil ELMA` gives `Bulunamadı` for a word that ekle refuses as a duplicate. This is inconsistent, and no item checks it.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
+  },
+  {
+    "id": "T-037",
+    "category": "functional",
+    "area": "ui/disa-aktar",
+    "description": "`kelime disa-aktar` on an empty notebook writes a page that shows `Defter boş.` instead of an empty table",
+    "steps": [
+      "Step 1: point KELIME_DOSYA to a missing file",
+      "Step 2: run `./kelime disa-aktar /tmp/bos.html` and check exit 0",
+      "Step 3: open the page in a browser and check it shows `Defter boş.` and no empty table header"
+    ],
+    "passes": false,
+    "priority": 201,
+    "depends_on": [
+      "T-024"
+    ],
+    "tags": [],
+    "origin": "lens:plan-coverage#Q1",
+    "source": ".todo-loop/judgements/PLAN.1.md",
+    "rationale": "liste (T-015) and quiz (T-023) have planned empty states, but disa-aktar has none. This proposal uses the same message as liste.",
+    "superseded_by": null,
+    "blocked": null,
+    "verified_by": [],
+    "judged": null
   }
 ]
