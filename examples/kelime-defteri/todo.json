@@ -10,7 +10,7 @@
       "Step 3: check exit code 0 and at least one test ran",
       "Step 4: check ~/.kelime-defteri.json was not created or changed by the tests"
     ],
-    "passes": false,
+    "passes": true,
     "priority": 10,
     "depends_on": [],
     "tags": [],
@@ -19,7 +19,11 @@
     "rationale": "",
     "superseded_by": null,
     "blocked": null,
-    "verified_by": [],
+    "verified_by": [
+      "cd examples/kelime-defteri && python3 -m unittest discover -s tests -v → 4 tests OK, exit 0",
+      "~/.kelime-defteri.json absent before and after the run",
+      "tests/test_harness.py (HarnessTests)"
+    ],
     "judged": null
   },
   {
