@@ -35,7 +35,6 @@ Evidence is concrete: a command and its output, file:line, or a screenshot path.
 - Do not propose work that an existing item already covers. Read the todo file first.
 - If an open item already covers a gap, still answer `no`, name that item id in the evidence,
   and do not propose a duplicate. The engine then counts the `no` as covered, not as a new gap.
-- A failed gate is fixed in the target itself. Propose items for gaps, not for failed gates.
 - {{proposal_limit}}
 - Propose a criteria change only when the same kind of gap is likely to repeat.
 

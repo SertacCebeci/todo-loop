@@ -10,8 +10,9 @@ it from confirming your own conclusion.
 
 For each target:
 
-1. Make the brief: `python3 .todo-loop/todo.py prompt <target> > /tmp/brief.md`
-   (use the session scratchpad if there is one).
+1. Make the brief: `python3 .todo-loop/todo.py prompt <target>`. Keep it out
+   of the project: pass the text straight to the judge, or write it to a
+   temporary file outside the project.
 2. Start a fresh subagent (Agent tool, general-purpose) with the brief as its
    prompt. Add only facts it cannot discover: how to start the app, test
    credentials, where screenshots go. Do not add your opinion of the work.

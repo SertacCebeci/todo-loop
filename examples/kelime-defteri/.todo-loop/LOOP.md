@@ -29,7 +29,7 @@ commit, and run `next` again.
 |---|---|---|
 | `plan` | Write items from the spec with `todo.py add`. | prompts/plan.md |
 | `judge` | Run a fresh judge agent per target, then `record-judgement`. | prompts/judge.md |
-| `revise-plan` | Fix the failed plan gates: add items, supersede bad ones. | prompts/plan.md |
+| `revise-plan` | Fix the failed plan gates or open plan gaps: add items, supersede bad ones, fix order. | prompts/plan.md |
 | `confirm-plan` | Show the plan to the user and ask for approval. Then `confirm-plan`. | prompts/plan.md |
 | `plan-criterion` | A criterion is new or changed. Add items for the work it needs, then `criterion-planned`. | prompts/evolve.md |
 | `work` | Build the target item, self-verify, `mark --passes true --evidence …`. | prompts/work.md |

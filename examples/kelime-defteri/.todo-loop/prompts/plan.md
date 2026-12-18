@@ -28,21 +28,34 @@ delete or rewrite them.
 - One observable behavior per item. If the description needs "and", split it.
 - 2–5 steps for narrow items, 10+ steps for end-to-end flows. Each step is an
   action or a check with an expected result.
-- `category`: the kind of work, as in feature_list.json: `functional`
-  (behavior) or `style` (look and feel), also `infra` or `docs`. Do not put the
+- `category`: the kind of work: `functional` (behavior), `style` (look and
+  feel), `infra` (setup, tests, build) or `docs`. Do not put the
   part of the program here: that is `area`.
 - `priority`: lower runs first. Use gaps (10, 20, 30) so later items fit between.
   Foundations (setup, data model, core flow) come first. Polish comes last.
 - `depends_on`: only when an item cannot be verified before another one.
 - `origin`: `spec` for spec items, `user` for things the user said in the conversation.
-- `source`: the spec heading or the user message (for example `spec.md#search`).
+- `source`: where the item comes from. For the spec: the file, `#`, and the
+  heading in lower case with every run of other characters replaced by `-`
+  (`### tally <file>...` → `spec.md#tally-file`). For a user message: the date
+  and a short quote.
 - Cover the whole spec, including error states, empty states and
   non-functional requirements. There is no fixed item count.
 
 ## When `next` says `revise-plan`
 
-The plan failed a gate, and the judge did not propose items for every failed
-gate. `failed_gates` lists the ones left. Read the report named in `report`.
+Two cases. Read the report named in `report` for both.
+
+- `failed_gates`: the plan failed a gate, and the judge did not propose items
+  for every failed gate. Fix each one. `next` then asks for a new judgement.
+- `open_gaps`: the plan passed, but should-questions failed that no proposed
+  item closes (for example, missing `depends_on`). Fix what you can. When
+  `todo.json` changes, `next` moves on to `confirm-plan` without a new
+  judgement. If a gap needs no change, say why to the user at `confirm-plan`.
+  With `loop.confirm_plan: false`, run `todo.py confirm-plan` yourself after
+  you handle the gaps.
+
+Ways to fix:
 
 - Missing coverage: add items.
 - An item is not atomic or not verifiable: add the replacement items, then
@@ -53,9 +66,10 @@ gate. `failed_gates` lists the ones left. Read the report named in `report`.
   scheduling fields, not spec content.
 - Never edit `description` or `steps` of an existing item. Never delete an item.
 
-Then commit (`todo-loop: revise plan`) and run `todo.py next` again: it asks
-for a new PLAN judgement. When the judge's own items cover every failed gate,
-`next` skips `revise-plan` and asks for the new judgement directly.
+Then commit (`todo-loop: revise plan`) and run `todo.py next` again. After
+failed gates it asks for a new PLAN judgement. When the judge's own items
+cover every failed gate, `next` skips `revise-plan` and asks for the new
+judgement directly.
 
 ## When `next` says `confirm-plan`
 
