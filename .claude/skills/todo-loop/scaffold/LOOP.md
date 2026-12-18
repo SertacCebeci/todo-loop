@@ -16,9 +16,9 @@ the actual file names):
 
 ## The engine
 
-`python3 .todo-loop/todo.py <command>`, from the project root. Below it is
-`todo.py`. It finds this project on its own; `--root <dir>` (before the
-command) points it elsewhere.
+Run `python3 .todo-loop/todo.py <command>` from the project root. In this
+file and in `prompts/`, `todo.py` means that command. The engine finds its
+project on its own; `--root <dir>` points it at another project.
 
 ## The loop
 
