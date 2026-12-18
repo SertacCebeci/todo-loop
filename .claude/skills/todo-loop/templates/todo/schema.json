@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "todo-loop todo.json",
+  "description": "An append-only list of atomic, verifiable work items. Array order never changes. The engine applies the subset of JSON Schema it knows (type, required, properties, additionalProperties, enum, pattern, items, minItems, minLength, default) plus the x-mutable extension.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "x-mutable": ["passes", "priority", "superseded_by", "blocked", "verified_by", "judged"],
+    "required": ["id", "category", "area", "description", "steps", "passes", "priority", "origin"],
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^T-[0-9]{3,}$",
+        "description": "Stable id. Assigned by `todo.py add`. Never reused."
+      },
+      "category": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Kind of work. Suggested: functional, style, api, cli, data, infra, docs, perf, security."
+      },
+      "area": {
+        "type": "string",
+        "default": "",
+        "description": "Part of the program, slash-separated (e.g. api/auth). Criteria scope matches by segment prefix."
+      },
+      "description": {
+        "type": "string",
+        "minLength": 1,
+        "description": "One observable behavior that this item delivers and verifies."
+      },
+      "steps": {
+        "type": "array",
+        "minItems": 1,
+        "items": {"type": "string", "minLength": 1},
+        "description": "Verification steps. Each step is an action or a check that a person or agent can do."
+      },
+      "passes": {
+        "type": "boolean",
+        "default": false,
+        "description": "True after self-verification. The judge confirms or reverts it."
+      },
+      "priority": {
+        "type": "integer",
+        "description": "Lower runs first. Ties keep array order."
+      },
+      "depends_on": {
+        "type": "array",
+        "items": {"type": "string", "pattern": "^T-[0-9]{3,}$"},
+        "default": []
+      },
+      "tags": {
+        "type": "array",
+        "items": {"type": "string"},
+        "default": []
+      },
+      "origin": {
+        "type": "string",
+        "pattern": "^(spec|user|agent|lens:.+|round:[0-9]+)$",
+        "default": "agent",
+        "description": "Where the item came from. lens:<criterion>#<question> for judge findings."
+      },
+      "source": {
+        "type": "string",
+        "default": "",
+        "description": "Trace to the spec section, user message or judgement file."
+      },
+      "rationale": {
+        "type": "string",
+        "default": "",
+        "description": "Why this item exists. Required in practice for lens items."
+      },
+      "superseded_by": {
+        "type": ["string", "null"],
+        "default": null,
+        "description": "Id of the item that replaces this one. Superseded items are inactive."
+      },
+      "blocked": {
+        "type": ["string", "null"],
+        "default": null,
+        "description": "Reason the item cannot progress now. The work picker skips it."
+      },
+      "verified_by": {
+        "type": "array",
+        "items": {"type": "string"},
+        "default": [],
+        "description": "Evidence: test commands, screenshot paths, commit shas."
+      },
+      "judged": {
+        "type": ["object", "null"],
+        "default": null,
+        "description": "Last judgement. Written by `todo.py record-judgement`.",
+        "required": ["verdict", "criteria", "at", "file"],
+        "properties": {
+          "verdict": {"enum": ["satisfied", "gap", "fail", "blocked"]},
+          "criteria": {"type": "object"},
+          "round": {"type": "integer"},
+          "at": {"type": "string"},
+          "file": {"type": "string"}
+        }
+      }
+    }
+  }
+}
