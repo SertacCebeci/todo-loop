@@ -9,6 +9,9 @@ copy of `templates/config.json`.
 1. `.todo-loop/config.json` in the project (`--root`, default: current folder).
 2. The built-in defaults in `todo.py` (same values as `templates/config.json`).
 
+`todo.py init --criteria <dir>` adds a criteria folder (repeatable).
+`todo.py init --no-defaults` turns the defaults off.
+
 In any path, `${skill}` means the skill folder. Relative paths start at the
 project root.
 

@@ -18,14 +18,16 @@ Criteria are Markdown files: the user's definition of "satisfied". They live in
 `.todo-loop/criteria/` and fall back to this skill's `defaults/criteria/`.
 The user can add criteria at any time. The agent can add its own.
 
-`$SKILL` below means the folder of this file. The engine is
+`$SKILL` below means the folder of this file (the base directory shown when
+the skill loads). The engine is
 `python3 $SKILL/scripts/todo.py` (Python 3.9+, no dependencies). All commands
 take `--root <project>` before the command name; the default is the current folder.
 
 ## Start
 
 - No `.todo-loop/` in the project: run `todo.py init --spec <spec file>`, then
-  commit `todo-loop: init`.
+  commit `todo-loop: init`. If the user names a folder of criteria, add
+  `--criteria <dir>`; add `--no-defaults` if they want only their own.
 - Otherwise: do the bearings step in `references/work-phase.md`.
 
 ## The loop
@@ -48,10 +50,17 @@ and run `next` again.
 End a session after `loop.items_per_session` work items or when the context is
 getting full. Follow "End the session cleanly" in `references/work-phase.md`.
 
+To run unattended across sessions, set `loop.confirm_plan` to `false` (or
+confirm once), then use `/loop /todo-loop continue`. Every stop action
+(`blocked`, `escalate`, `limit`, `done`) ends the loop and reports to the user.
+
 ## When the user states what matters
 
 "This is important to me", "done means…", "the judge should ask…": turn it
 into a criterion now, before you continue. See `references/evolve.md`.
+
+After each judgement, run `todo.py gaps`. A question that fails on two or more
+items means a criterion is missing or too weak.
 
 ## Rules that never change
 
@@ -77,7 +86,7 @@ in a git pre-commit hook.
 
 | Command | Purpose |
 |---|---|
-| `init [--spec F]` | Create `.todo-loop/`, `todo.json`, `todo-progress.md`. |
+| `init [--spec F] [--criteria DIR]… [--no-defaults]` | Create `.todo-loop/`, `todo.json`, `todo-progress.md`. |
 | `next` | The next action (JSON). |
 | `status [--json]` | Counts, areas, criteria, plan and rounds. |
 | `list [ready\|failing\|awaiting\|stale\|blocked\|…]` | List items. |
@@ -89,6 +98,7 @@ in a git pre-commit hook.
 | `prompt <target>` | The judge brief. |
 | `record-judgement <target> [--file F] [--dry-run]` | Apply a verdict. |
 | `confirm-plan` | Record the user's approval of the plan. |
+| `gaps [--min N]` | Questions answered `no` on N+ targets (default 2). |
 | `criterion-new`, `criterion-override`, `criterion-bump` | Create, copy a default, version a criterion. |
 | `validate` | Check `todo.json` and all criteria. |
 | `check-append-only [--base REF \| --staged]`, `install-hook` | Enforce append-only via git. |

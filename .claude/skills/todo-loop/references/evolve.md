@@ -8,6 +8,7 @@ agent can add its own when the judge keeps finding the same kind of gap.
 Triggers: "this is important to me", "always check…", "done means…", "the
 judge should ask…", "for the API part…".
 
+0. Write the user's words under "User requests" in the progress file.
 1. Decide the type:
    - A condition the user calls required, or "done means…" → a **gate**.
    - "Check…", "ask…", "I care about…" → a **should-question**.
@@ -37,7 +38,9 @@ add its id to `disable` in the config.
 
 Do it only when one of these is true:
 
-- The judge reported the same kind of gap on two or more items.
+- The judge reported the same kind of gap on two or more items. Check with
+  `todo.py gaps` after each judgement: it lists every question answered `no`
+  on two or more targets, with their areas.
 - The judge sent a `criteria_proposals` entry that fits the user's goals.
 - You found a part of the program that no criterion covers, and the spec or
   the user shows what good looks like there.

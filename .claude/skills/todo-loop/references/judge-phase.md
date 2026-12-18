@@ -20,10 +20,13 @@ For each target:
 4. Apply it: `python3 $SKILL/scripts/todo.py record-judgement <target>`.
    The engine checks that every gate has an answer, computes the verdict,
    updates the item, appends proposed items (up to `judge.max_new_items`),
-   and writes the report to `.todo-loop/judgements/<target>.<n>.md`.
+   writes the report to `.todo-loop/judgements/<target>.<n>.md` (findings
+   first), and appends one line to `.todo-loop/judgements/index.jsonl`.
 5. If the engine rejects the verdict (missing gate, unknown question), send
    the error to the same judge and ask for a fixed file.
 6. Commit: `todo-loop: judge T-012 (gap, +2 items)`.
+7. Run `todo.py gaps`. A question that fails on two or more items is a
+   candidate for a new or sharper criterion (see evolve.md).
 
 ## Verdicts
 
