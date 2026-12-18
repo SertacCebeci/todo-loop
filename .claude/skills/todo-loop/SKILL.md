@@ -14,9 +14,12 @@ A loop of four phases around one file, `todo.json`:
 4. **Round**: when all items pass, a judge checks the whole product. New items
    start another cycle. A round that adds nothing ends the loop.
 
-Criteria are Markdown files: the user's definition of "satisfied". They live in
-`.todo-loop/criteria/` and fall back to this skill's `defaults/criteria/`.
-The user can add criteria at any time. The agent can add its own.
+Criteria are Markdown files: the user's definition of "satisfied". Three
+layers, later wins by id: this skill's `defaults/criteria/`, folders the user
+points to (`criteria_dirs`), and the project's `.todo-loop/criteria/`. A plain
+bullet list is a valid file; a subfolder name (`cli/`, `api/auth/`) scopes it
+to that part of the program. The user can add criteria at any time. The agent
+can add its own.
 
 `$SKILL` below means the folder of this file (the base directory shown when
 the skill loads). The engine is

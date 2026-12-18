@@ -17,8 +17,9 @@ spec ──plan──▶ todo.json ──work──▶ item done ──judge (cr
   should/could **questions**, scoped by area (the part of the program, such as
   `ui/editor` or `api/auth`), category, tag and phase. Three layers, later wins:
   the skill's `defaults/criteria/` < shared folders you point to (`criteria_dirs`)
-  < the project's `.todo-loop/criteria/`. A plain list under `## Gates` is enough
-  for a file.
+  < the project's `.todo-loop/criteria/`. A plain bullet list is enough for a
+  file (`(must)` marks a gate), and a subfolder such as `cli/` or `api/auth/`
+  scopes it to that part.
 - **Configure**: the agent can interview you part by part ("what does done
   mean for the editor?") and write the criteria (`references/configure.md`).
 - **Evolving**: you can add criteria at any time ("done means…", "the judge
