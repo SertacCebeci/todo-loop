@@ -24,7 +24,18 @@
       "~/.kelime-defteri.json absent before and after the run",
       "tests/test_harness.py (HarnessTests)"
     ],
-    "judged": null
+    "judged": {
+      "verdict": "satisfied",
+      "criteria": {
+        "core-correctness": "2:77799ea9",
+        "core-intent": "2:418c6fd6",
+        "maintainability": "1:b09992cd",
+        "security": "1:fe607977"
+      },
+      "round": 0,
+      "at": "2026-12-18T10:53:26+00:00",
+      "file": ".todo-loop/judgements/T-001.1.md"
+    }
   },
   {
     "id": "T-002",
