@@ -1171,7 +1171,7 @@
       "Step 3: check the output contains `~/.kelime-defteri.json` and `KELIME_DOSYA`",
       "Step 4: check the sentence around them is Turkish"
     ],
-    "passes": false,
+    "passes": true,
     "priority": 21,
     "depends_on": [
       "T-002"
@@ -1182,7 +1182,11 @@
     "rationale": "The current help does not say where words are stored. A new user who runs only --help cannot find the notebook or redirect it. The README (T-028) covers this, but the help is the first thing a CLI user reads.",
     "superseded_by": null,
     "blocked": null,
-    "verified_by": [],
+    "verified_by": [
+      "./kelime --help → exit 0; footer: 'Defter dosyası: varsayılan olarak ~/.kelime-defteri.json.' and the KELIME_DOSYA sentence",
+      "tests/test_cli_help.py::test_help_names_the_notebook_file_and_kelime_dosya; suite 8 tests OK",
+      "regression: T-002 help still lists all five commands (TopLevelHelpTests)"
+    ],
     "judged": null
   }
 ]
