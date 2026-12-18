@@ -5,7 +5,7 @@
   "type": "array",
   "items": {
     "type": "object",
-    "x-mutable": ["passes", "priority", "superseded_by", "blocked", "verified_by", "judged"],
+    "x-mutable": ["passes", "priority", "depends_on", "superseded_by", "blocked", "verified_by", "judged"],
     "required": ["id", "category", "area", "description", "steps", "passes", "priority", "origin"],
     "additionalProperties": false,
     "properties": {

@@ -58,7 +58,8 @@ Rules:
   priority, depends_on, tags, origin, source, rationale, superseded_by,
   blocked, verified_by, judged`. The engine refuses a template without them.
 - `x-mutable` lists the fields that may change after an item is added. Every
-  other field is immutable.
+  other field is immutable. The default list holds the status fields and the
+  scheduling fields (`priority`, `depends_on`); description and steps never change.
 - `default` values fill fields that `todo.py add` does not receive.
 
 ## Shared criteria for a team

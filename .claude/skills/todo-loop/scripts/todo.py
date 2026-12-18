@@ -30,7 +30,7 @@ ENGINE_FIELDS = (
     "depends_on", "tags", "origin", "source", "rationale", "superseded_by",
     "blocked", "verified_by", "judged",
 )
-ENGINE_MUTABLE = ("passes", "priority", "superseded_by", "blocked", "verified_by", "judged")
+ENGINE_MUTABLE = ("passes", "priority", "depends_on", "superseded_by", "blocked", "verified_by", "judged")
 
 DEFAULT_CONFIG = {
     "spec": "app_spec.txt",
@@ -1394,6 +1394,11 @@ def cmd_mark(project, args):
         item["passes"] = False
     if args.unblock:
         item["blocked"] = None
+    if args.depends_on is not None:
+        deps = list(dict.fromkeys(d.strip() for d in args.depends_on.split(",") if d.strip()))
+        for dep in deps:
+            project.find(items, dep)
+        item["depends_on"] = deps
     if args.priority is not None:
         item["priority"] = args.priority
     project.save_items(items)
@@ -1750,6 +1755,7 @@ def build_parser():
     p.add_argument("--block", metavar="REASON")
     p.add_argument("--unblock", action="store_true")
     p.add_argument("--priority", type=int)
+    p.add_argument("--depends-on", metavar="IDS", help="replace depends_on with a comma-separated id list ('' clears it)")
     p.set_defaults(func=cmd_mark)
 
     p = sub.add_parser("supersede", help="replace OLD with one or more NEW items (all must exist)")

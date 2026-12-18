@@ -78,8 +78,8 @@ missing or too weak.
 ## Rules that never change
 
 - **Append-only.** Never delete, reorder or rewrite items. Only the fields in
-  the template's `x-mutable` list change (`passes`, `priority`, `blocked`,
-  `verified_by`, `superseded_by`, `judged`). To change an item, add a new one
+  the template's `x-mutable` list change (`passes`, `priority`, `depends_on`,
+  `blocked`, `verified_by`, `superseded_by`, `judged`). To change an item, add a new one
   and run `todo.py supersede <old> <new>`.
 - **Use the engine for every change to `todo.json`.** Do not edit it by hand.
 - **Only the judge makes a pass final.** Self-verification is not enough.
@@ -105,7 +105,7 @@ in a git pre-commit hook.
 | `list [ready\|failing\|awaiting\|stale\|blocked\|…]` | List items. |
 | `show <id>` | One item. |
 | `add --file F \| --json J` | Append items; ids, defaults and `passes: false` are set for you. |
-| `mark <id> [--passes B] [--evidence E]… [--block R \| --unblock] [--priority N]` | Change mutable fields. |
+| `mark <id> [--passes B] [--evidence E]… [--block R \| --unblock] [--priority N] [--depends-on IDS]` | Change mutable fields. |
 | `supersede <old> <new>…` | Replace an item; several new ids for a split. |
 | `criteria [<target>] [--full]` | All criteria, or the ones for an item, `PLAN` or `ROUND`. |
 | `prompt <target>` | The judge brief. |

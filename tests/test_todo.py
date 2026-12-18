@@ -586,6 +586,10 @@ class AppendOnlyTests(EngineTest):
 
     def test_mutable_changes_and_appends_pass(self):
         self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x", "--priority", "9")
+        self.run_cli("mark", "T-002", "--depends-on", "T-001")
+        self.assertEqual(self.project.load_items()[1]["depends_on"], ["T-001"])
+        self.run_cli("mark", "T-002", "--depends-on", "T-404", expect=1)
+        self.run_cli("mark", "T-001", "--depends-on", "T-002", expect=1)  # cycle
         self.add(item("c"))
         self.run_cli("check-append-only")
 

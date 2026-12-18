@@ -66,8 +66,8 @@ After `loop.items_per_session` items, or when the context is getting full:
 
 ## Rules
 
-- You may change only these item fields: `passes`, `priority`, `blocked`,
-  `verified_by`, `superseded_by`, `judged` — and only through `todo.py`.
+- You may change only these item fields: `passes`, `priority`, `depends_on`,
+  `blocked`, `verified_by`, `superseded_by`, `judged` — and only through `todo.py`.
 - Never edit `description`, `steps` or other immutable fields. To change
   scope, add a new item and supersede the old one.
 - Never remove or reorder items.
