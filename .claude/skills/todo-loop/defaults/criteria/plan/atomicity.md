@@ -1,0 +1,30 @@
+---
+id: plan-atomicity
+title: Every item is atomic and verifiable
+scope:
+  phases: [plan]
+origin: default
+status: active
+version: 1
+source: "todo-loop defaults"
+---
+
+The list is a living spec. Each item must be small enough to finish and
+verify in one session, and clear enough that a fresh agent can do it.
+
+## Gates
+
+- [G1] Each item describes one observable behavior (no "and" that joins two features).
+- [G2] Each item has steps that a person or agent can run and check, with an expected result.
+- [G3] No two active items describe the same behavior.
+
+## Questions
+
+- [Q1] (should) Can each item be finished in one session by an agent with no memory of earlier sessions?
+- [Q2] (should) Do fundamental items (setup, data model, core flow) have a lower priority number than polish items?
+- [Q3] (should) Are `depends_on` links present where an item cannot be verified before another item?
+- [Q4] (could) Does each item have an `area` that matches the program structure?
+
+## Evidence
+
+- Run `todo.py status` and read `todo.json`. Sample at least 15 items across areas.
