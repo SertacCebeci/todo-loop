@@ -1100,12 +1100,12 @@ def judge_prompt(project, target):
                   json.dumps(shown, indent=2, ensure_ascii=False), "```", "",
                   "Its code commits: `git log --grep '^%s:'`. Run every step yourself." % target,
                   "Check the spec section in `source` too: the item must meet the spec, not only its steps.", ""]
-        earlier = previous_judgements(project, target)
-        if earlier:
-            lines += ["Earlier judgements of this item (check that their findings are fixed):"]
-            lines += ["- `%s`: %s%s" % (e["file"], e["verdict"], "; no: " + ", ".join(e["no"]) if e.get("no") else "")
-                      for e in earlier[-3:]]
-            lines.append("")
+    earlier = previous_judgements(project, target)
+    if earlier:
+        lines += ["Earlier judgements of this target (read them; check that their findings are fixed):"]
+        lines += ["- `%s`: %s%s" % (e["file"], e["verdict"], "; no: " + ", ".join(e["no"]) if e.get("no") else "")
+                  for e in earlier[-3:]]
+        lines.append("")
     lines += ["## Criteria", "",
               "Answer every gate and every question. `no` on a gate fails the target. "
               "`no` on a should-question is a gap: propose an item that closes it. "

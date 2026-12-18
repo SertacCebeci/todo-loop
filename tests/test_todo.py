@@ -291,6 +291,7 @@ class LoopTests(EngineTest):
         self.assertEqual(result["added"], ["T-002"])
         # The judge's item covers the only failed gate, so the plan is judged again directly.
         self.assertEqual(self.next()["action"], "judge")
+        self.assertIn("PLAN.1.md`: fail; no: plan-coverage#G1", self.run_cli("prompt", "PLAN"))
         verdict = set_answer(all_yes(self.project, "PLAN"), "plan-atomicity", "G1", "no")
         self.judge("PLAN", verdict)
         nxt = self.next()
@@ -526,7 +527,7 @@ class LoopTests(EngineTest):
         verdict = set_answer(all_yes(self.project, "T-001"), "notes", "G1", "no")
         self.judge("T-001", verdict)
         text = self.run_cli("prompt", "T-001")
-        self.assertIn("Earlier judgements of this item", text)
+        self.assertIn("Earlier judgements of this target", text)
         self.assertIn("fail; no: notes#G1", text)
 
     def test_proposed_items_are_slotted_after_their_dependencies(self):
