@@ -226,10 +226,13 @@ class CriteriaTests(EngineTest):
     def test_criterion_new_and_bump(self):
         self.run_cli("criterion-new", "--id", "Fast Search", "--title", "Search is instant", "--origin", "user",
                      "--areas", "search", "--gate", "Results show in under 200 ms",
-                     "--question", "Does typing feel instant?", "--source", "user message 2026-12-18")
+                     "--question", "Does typing feel instant?", "--could", "Are matches highlighted?",
+                     "--evidence", "Seed 10 000 notes, time a search", "--source", "user message 2026-12-18")
         criterion = self.project.all_criteria()["fast-search"]
         self.assertEqual(criterion["scope"]["areas"], ["search"])
         self.assertEqual(criterion["gates"][0]["id"], "G1")
+        self.assertEqual([q["severity"] for q in criterion["questions"]], ["should", "could"])
+        self.assertIn("Seed 10 000 notes", criterion["body"])
         self.run_cli("criterion-bump", "fast-search", "--note", "tighten to 100 ms")
         self.assertEqual(self.project.all_criteria()["fast-search"]["version"], 2)
         self.assertEqual(self.project.load_state()["criteria_log"][-1]["note"], "tighten to 100 ms")
@@ -336,8 +339,22 @@ class LoopTests(EngineTest):
         report = (self.tmp / result["report"]).read_text()
         self.assertIn("not added (cap reached)", report)
 
+    def test_judge_needs_self_verified_item_and_warns_on_silent_gap(self):
+        self.add(item("a"))
+        self.assertRaises(todo.TodoError, self.judge, "T-001", all_yes(self.project, "T-001"))
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
+        result = self.judge("T-001", set_answer(all_yes(self.project, "T-001"), "edge-cases", "Q1", "no"))
+        self.assertEqual(result["verdict"], "gap")
+        self.assertTrue(any("no items were proposed" in w for w in result["warnings"]))
+
+    def test_show_keeps_template_field_order(self):
+        self.add({"origin": "spec", "steps": ["s"], "description": "d", "category": "functional"})
+        keys = list(self.project.load_items()[0])
+        self.assertEqual(keys[:5], ["id", "category", "area", "description", "steps"])
+
     def test_verdict_must_answer_every_gate_and_only_known_ones(self):
         self.add(item("a"))
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
         verdict = all_yes(self.project, "T-001")
         verdict["criteria"][0]["answers"].pop(0)
         self.assertRaises(todo.TodoError, self.judge, "T-001", verdict)
@@ -348,6 +365,7 @@ class LoopTests(EngineTest):
     def test_blocked_verdict_and_blocked_action(self):
         self.add(item("a"), item("b", depends_on=["T-001"]))
         self.pass_plan()
+        self.run_cli("mark", "T-001", "--passes", "true", "--evidence", "x")
         verdict = all_yes(self.project, "T-001")
         verdict["blocked"] = "server does not start"
         self.assertEqual(self.judge("T-001", verdict)["verdict"], "blocked")

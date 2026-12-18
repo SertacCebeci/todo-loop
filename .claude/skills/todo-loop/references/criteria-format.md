@@ -40,6 +40,12 @@ Why this matters (one or two sentences).
 - v1 (2026-12-18): created by user.
 ```
 
+A file needs only the `## Gates` or `## Questions` list. Without frontmatter,
+the id comes from the file name, the title from the first `# ` heading, origin
+is `user` (`default` in the defaults folder), status `active`, version 1.
+Entries without `[G1]`/`[Q1]` ids are numbered in order. Write explicit ids
+when you expect to reorder lines: judgements refer to them.
+
 ## Semantics
 
 - **Gate**: a must. One `no` fails the target. A failed item goes back to work.
@@ -56,8 +62,11 @@ Why this matters (one or two sentences).
   program different criteria.
 - **Status**: only `active` criteria are used. `proposed` waits for the user.
   `retired` replaces deletion.
-- **Version**: when it goes up, items judged with the old version become
-  stale and are judged again.
+- **Revision**: the engine records the version plus a hash of scope, gates and
+  questions with every judgement. Any change to them makes the items judged
+  before the change stale, so they are judged again. Bump `version` with
+  `criterion-bump` anyway: it adds the changelog line and `check-append-only`
+  requires it for files that declare a version.
 
 ## Where criteria come from
 

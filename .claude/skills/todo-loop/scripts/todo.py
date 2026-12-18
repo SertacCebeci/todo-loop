@@ -46,7 +46,7 @@ DEFAULT_CONFIG = {
     "evolve": {"agent_criteria": "auto", "max_new_criteria_per_round": 2},
     "loop": {
         "confirm_plan": True,
-        "items_per_session": 1,
+        "items_per_session": 3,
         "max_rounds": 5,
         "max_total_items": 500,
         "max_plan_judgements": 3,
@@ -511,9 +511,8 @@ class Project:
         item["passes"] = False
         if "priority" not in data:
             item["priority"] = max([i.get("priority", 0) for i in items], default=0) + 1
-        ordered = {"id": item["id"]}
-        ordered.update({k: v for k, v in item.items() if k != "id"})
-        return ordered
+        order = list(self.item_schema.get("properties", {}))
+        return {k: item[k] for k in sorted(item, key=lambda k: order.index(k) if k in order else len(order))}
 
     # state ---------------------------------------------------------------
     def load_state(self):
@@ -854,9 +853,14 @@ def record_judgement(project, target, verdict, dry_run=False):
         item = project.find(items, target)
         if item.get("superseded_by"):
             errors.append("%s is superseded by %s" % (target, item["superseded_by"]))
+        elif not item.get("passes"):
+            errors.append("%s is not self-verified; run `mark %s --passes true --evidence ...` first"
+                          % (target, target))
     if errors:
         raise TodoError("invalid verdict for %s:\n  %s" % (target, "\n  ".join(errors)))
     verdict_name = compute_verdict(verdict, criteria, answers)
+    if verdict_name == "gap" and not verdict.get("proposed_items"):
+        warnings.append("verdict is 'gap' but no items were proposed; the gaps are only recorded in the report")
 
     proposals = list(verdict.get("proposed_items") or [])
     cap = project.config["judge"]["max_new_items"] if target not in SPECIAL_TARGETS else len(proposals)
@@ -992,7 +996,7 @@ def judge_prompt(project, target):
         item = project.find(items, target)
         lines += ["## Target: item %s" % target, "", "```json",
                   json.dumps(item, indent=2, ensure_ascii=False), "```", "",
-                  "Its commits: `git log --grep %s`. Run every step yourself." % target,
+                  "Its code commits: `git log --grep '^%s:'`. Run every step yourself." % target,
                   "Check the spec section in `source` too: the item must meet the spec, not only its steps.", ""]
     lines += ["## Criteria", "",
               "Answer every gate and every question. `no` on a gate fails the target. "
@@ -1471,16 +1475,18 @@ def cmd_criterion_new(project, args):
             values = ["work"]
         scope_lines.append("  %s: [%s]" % (key, ", ".join(values)))
     gates = "\n".join("- [G%d] %s" % (n, t) for n, t in enumerate(args.gate or [], 1)) or "<!-- none -->"
-    questions = "\n".join("- [Q%d] (should) %s" % (n, t) for n, t in enumerate(args.question or [], 1)) \
+    asked = [("should", q) for q in args.question or []] + [("could", q) for q in args.could or []]
+    questions = "\n".join("- [Q%d] (%s) %s" % (n, sev, t) for n, (sev, t) in enumerate(asked, 1)) \
         or "<!-- none -->"
-    if not args.gate and not args.question:
-        raise TodoError("give at least one --gate or --question")
+    if not args.gate and not asked:
+        raise TodoError("give at least one --gate, --question or --could")
+    evidence = "\n".join("- %s" % e for e in args.evidence or []) or "- <!-- how the judge checks this -->"
     text = "\n".join([
         "---", "id: %s" % cid, "title: %s" % args.title, *scope_lines,
         "origin: %s" % args.origin, "status: active", "version: 1",
         'source: "%s"' % (args.source or "").replace('"', "'"), "---", "",
         args.why or "Why this matters to the user.", "", "## Gates", "", gates, "",
-        "## Questions", "", questions, "", "## Changelog", "",
+        "## Questions", "", questions, "", "## Evidence", "", evidence, "", "## Changelog", "",
         "- v1 (%s): created by %s. %s" % (now_iso()[:10], args.origin, args.source or ""), ""])
     directory.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -1632,7 +1638,9 @@ def build_parser():
     p.add_argument("--origin", choices=["user", "agent"], required=True)
     p.add_argument("--why", help="one or two sentences: why it matters")
     p.add_argument("--gate", action="append", help="a must-pass condition (repeatable)")
-    p.add_argument("--question", action="append", help="a should-question (repeatable)")
+    p.add_argument("--question", action="append", help="a should-question: 'no' adds an item (repeatable)")
+    p.add_argument("--could", action="append", help="a could-question: 'no' is only recorded (repeatable)")
+    p.add_argument("--evidence", action="append", help="how the judge checks it (repeatable)")
     p.add_argument("--categories", help="comma-separated")
     p.add_argument("--areas", help="comma-separated")
     p.add_argument("--tags", help="comma-separated")

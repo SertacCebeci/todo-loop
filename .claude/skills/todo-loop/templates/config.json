@@ -18,7 +18,7 @@
   },
   "loop": {
     "confirm_plan": true,
-    "items_per_session": 1,
+    "items_per_session": 3,
     "max_rounds": 5,
     "max_total_items": 500,
     "max_plan_judgements": 3

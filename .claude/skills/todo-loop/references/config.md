@@ -29,7 +29,7 @@ project root.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `spec` | `app_spec.txt` | The spec that the plan phase reads. |
+| `spec` | `app_spec.txt` | The spec that the plan phase reads. `init --spec` sets it. |
 | `todo_file` | `todo.json` | The todo list. |
 | `progress_file` | `todo-progress.md` | Session notes for the next agent. |
 | `template` | `${skill}/templates/todo` | Folder with `schema.json` (or a path to a schema file). Defines the todo.json format. |
@@ -43,7 +43,7 @@ project root.
 | `evolve.agent_criteria` | `auto` | `auto`: the agent may create and edit its own criteria. `propose`: the agent writes them with `status: proposed` and asks the user. |
 | `evolve.max_new_criteria_per_round` | `2` | Limit on new agent criteria between two rounds. |
 | `loop.confirm_plan` | `true` | Ask the user to approve the plan before work starts. |
-| `loop.items_per_session` | `1` | Work items per session before you end it cleanly. |
+| `loop.items_per_session` | `3` | Work items per session before you end it cleanly. `0` = no limit: end when the context is getting full. |
 | `loop.max_rounds` | `5` | Product-level rounds before `next` says `limit`. |
 | `loop.max_total_items` | `500` | Hard limit on the length of todo.json. |
 | `loop.max_plan_judgements` | `3` | Failed plan judgements before `next` says `escalate`. |

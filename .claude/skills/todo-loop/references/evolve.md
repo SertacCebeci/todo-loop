@@ -29,6 +29,8 @@ judge should ask…", "for the API part…".
    python3 $SKILL/scripts/todo.py criterion-new --id search-speed \
      --title "Search feels instant" --origin user --areas search \
      --gate "Results appear within 200 ms for 10 000 notes" \
+     --could "Are matches highlighted?" \
+     --evidence "Seed 10 000 notes, then time a search" \
      --source "user, 2026-12-18: 'search must feel instant'"
    ```
 
