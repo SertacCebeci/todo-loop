@@ -2,11 +2,11 @@
 id: edge-cases
 title: Edge cases and error states behave well
 scope:
-  categories: [functional, api, cli, data]
+  categories: [functional]
   phases: [work]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -27,3 +27,8 @@ or silent data loss.
 ## Evidence
 
 - Try at least three bad inputs for the item. Record the command and the result.
+
+## Changelog
+
+- v1: created.
+- v2: scope by category functional only; areas decide the part of the program.

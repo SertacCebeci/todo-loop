@@ -2,11 +2,11 @@
 id: api-contract
 title: The API contract is clear and consistent
 scope:
-  categories: [api]
+  areas: [api]
   phases: [work]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -23,3 +23,8 @@ source: "todo-loop defaults"
 ## Evidence
 
 - Call the endpoint with curl for one success case and two error cases. Record the commands.
+
+## Changelog
+
+- v1: created.
+- v2: scope by area (the part of the program) instead of category.

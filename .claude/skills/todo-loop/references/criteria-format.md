@@ -10,8 +10,8 @@ the work. The judge answers its gates and questions.
 id: search-speed            # unique, kebab-case; the same id in the project overrides a default
 title: Search feels instant
 scope:
-  categories: [functional]  # item.category must be one of these (empty = any)
-  areas: [search]           # item.area must equal or start with one of these, by segment (empty = any)
+  categories: [functional]  # kind of work: item.category must be one of these (empty = any)
+  areas: [ui/search]        # part of the program: item.area equals or starts with one, by segment (empty = any)
   tags: []                  # item.tags must share one of these (empty = any)
   phases: [work]            # plan | work | round (empty = [work])
 origin: user                # default | user | agent

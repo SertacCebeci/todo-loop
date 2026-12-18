@@ -2,11 +2,11 @@
 id: performance
 title: Fast enough for the expected use
 scope:
-  categories: [api, data, perf]
+  areas: [api, data]
   phases: [work]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -21,3 +21,8 @@ request handling.
 ## Evidence
 
 - Time the main step with realistic data, or read the query and loop structure in the diff.
+
+## Changelog
+
+- v1: created.
+- v2: scope by area (the part of the program) instead of category.

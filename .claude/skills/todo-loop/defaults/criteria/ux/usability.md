@@ -2,11 +2,11 @@
 id: usability
 title: The interface is clear and pleasant
 scope:
-  categories: [ui, style]
+  areas: [ui]
   phases: [work]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -28,3 +28,8 @@ satisfy the user.
 ## Evidence
 
 - Take screenshots at 375px and 1280px width. Store them and list their paths in `verified_by`.
+
+## Changelog
+
+- v1: created.
+- v2: scope by area (the part of the program) instead of category.

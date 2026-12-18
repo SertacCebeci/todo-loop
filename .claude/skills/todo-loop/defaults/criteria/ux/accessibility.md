@@ -2,11 +2,11 @@
 id: accessibility
 title: People can use it with a keyboard and assistive technology
 scope:
-  categories: [ui, style]
+  areas: [ui]
   phases: [work]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -20,3 +20,8 @@ source: "todo-loop defaults"
 ## Evidence
 
 - Tab through the new UI. Read the accessibility tree or the markup of new controls.
+
+## Changelog
+
+- v1: created.
+- v2: scope by area (the part of the program) instead of category.

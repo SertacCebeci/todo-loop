@@ -2,11 +2,11 @@
 id: cli-contract
 title: The command line behaves like a good CLI
 scope:
-  categories: [cli]
+  areas: [cli]
   phases: [work]
 origin: default
 status: active
-version: 1
+version: 2
 source: "todo-loop defaults"
 ---
 
@@ -23,3 +23,8 @@ source: "todo-loop defaults"
 ## Evidence
 
 - Run the command, then `echo $?`. Run it with bad arguments and check stderr.
+
+## Changelog
+
+- v1: created.
+- v2: scope by area (the part of the program) instead of category.

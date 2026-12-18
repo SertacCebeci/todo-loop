@@ -17,12 +17,12 @@
       "category": {
         "type": "string",
         "minLength": 1,
-        "description": "Kind of work. Suggested: functional, style, api, cli, data, infra, docs, perf, security."
+        "description": "Kind of work, as in feature_list.json: functional or style (also infra, docs). The part of the program goes in area."
       },
       "area": {
         "type": "string",
         "default": "",
-        "description": "Part of the program, slash-separated (e.g. api/auth). Criteria scope matches by segment prefix."
+        "description": "Part of the program, slash-separated, interface first: ui/editor, api/auth, cli, data/storage, core. Criteria scope matches by segment prefix."
       },
       "description": {
         "type": "string",

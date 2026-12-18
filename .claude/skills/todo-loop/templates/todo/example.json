@@ -2,7 +2,7 @@
   {
     "id": "T-001",
     "category": "functional",
-    "area": "cli",
+    "area": "cli/add",
     "description": "`notes add <text>` stores a note and prints its id",
     "steps": [
       "Step 1: Run `notes add \"buy milk\"`",
@@ -24,7 +24,7 @@
   {
     "id": "T-002",
     "category": "functional",
-    "area": "cli",
+    "area": "cli/add",
     "description": "`notes add` with empty text exits with code 2 and a clear message",
     "steps": [
       "Step 1: Run `notes add \"\"`",

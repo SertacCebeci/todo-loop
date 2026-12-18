@@ -12,9 +12,11 @@ delete or rewrite them.
 2. Read the criteria that judge the plan: `todo.py criteria PLAN --full`.
    Read the project criteria too (`todo.py criteria --full`): some need their
    own items.
-3. Choose areas. An area is a part of the program (`api/auth`, `ui/editor`,
-   `cli`). Areas decide which criteria apply to an item. Use the same area
-   names that the project criteria use.
+3. Choose areas. An area is a part of the program, interface first:
+   `ui/editor`, `api/auth`, `cli/add`, `data/storage`, `core/sync`. Areas decide
+   which criteria apply to an item: the defaults for UI, API and CLI match the
+   first segment (`ui`, `api`, `cli`), and project criteria can target deeper
+   parts (`api/auth`). Use the area names the project criteria use.
 4. Write the items in a scratch file as a JSON array, then add them with
    `todo.py add --file items.json`. Do not write ids or `passes`: the engine
    sets them.
@@ -26,8 +28,9 @@ delete or rewrite them.
 - One observable behavior per item. If the description needs "and", split it.
 - 2–5 steps for narrow items, 10+ steps for end-to-end flows. Each step is an
   action or a check with an expected result.
-- `category`: functional, style, ui, api, cli, data, infra, docs, perf, security
-  (or the project's own list).
+- `category`: the kind of work, as in feature_list.json: `functional`
+  (behavior) or `style` (look and feel), also `infra` or `docs`. Do not put the
+  part of the program here: that is `area`.
 - `priority`: lower runs first. Use gaps (10, 20, 30) so later items fit between.
   Foundations (setup, data model, core flow) come first. Polish comes last.
 - `depends_on`: only when an item cannot be verified before another one.
