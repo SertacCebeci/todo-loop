@@ -5,7 +5,7 @@ scope:
   phases: [plan]
 origin: default
 status: active
-version: 3
+version: 4
 source: "todo-loop defaults"
 ---
 
@@ -13,7 +13,7 @@ Nothing in the spec may be lost between the spec and the list.
 
 ## Gates
 
-- [G1] Every section of the spec maps to at least one item (check the `source` fields).
+- [G1] Every section of the spec that states requirements maps to at least one item (check the `source` fields). Sections without requirements (overview, users, out of scope) need none.
 - [G2] Every explicit user requirement in the spec or the conversation has an item.
 
 ## Questions
@@ -26,7 +26,7 @@ Nothing in the spec may be lost between the spec and the list.
 
 ## Evidence
 
-- List the spec headings. For each heading, find items whose `source` points to it.
+- List the spec headings that state requirements. For each, find items whose `source` points to it.
 - Propose one item per uncovered requirement.
 
 ## Changelog
@@ -34,3 +34,4 @@ Nothing in the spec may be lost between the spec and the list.
 - v1: created.
 - v2: Q4 covers criteria from every folder (not only .todo-loop/criteria) and is a should.
 - v3: Q5 (cross-cutting rules checked on every affected command), from a plan judge on examples/kelime-defteri.
+- v4: G1 counts only sections that state requirements (the spec template has overview and out-of-scope sections).

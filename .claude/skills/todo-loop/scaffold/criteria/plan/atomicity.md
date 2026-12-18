@@ -5,7 +5,7 @@ scope:
   phases: [plan]
 origin: default
 status: active
-version: 2
+version: 3
 source: "todo-loop defaults"
 ---
 
@@ -28,9 +28,10 @@ verify in one session, and clear enough that a fresh agent can do it.
 
 ## Evidence
 
-- Run `todo.py status` and read `todo.json`. Sample at least 15 items across areas.
+- Run `todo.py status` and read `todo.json`. Check every item; in a plan of more than 30 items, check at least 15 across all areas.
 
 ## Changelog
 
 - v1: created.
 - v2: Q5 (steps use only what the item or its dependencies build), from a plan judge on examples/kelime-defteri.
+- v3: evidence fits small plans (check every item up to 30).
